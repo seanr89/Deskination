@@ -40,7 +40,7 @@ Whenever persisting a new `Booking` inside `POST /api/bookings` (`BeginTransacti
   - `EnsureSeededAsync` populates empty `Users`, `Locations`, `Desks`, and `Bookings` tables from `InitialUsers`, `InitialLocations`, `InitialDesks`, and `InitialBookings` after migrations have run.
   - `ResetToDefaultsAsync` clears all four tables and re-seeds canonical records (invoked by `POST /api/workspace/reset`).
 - Read [references/slot-conflict-and-seeding.md](./references/slot-conflict-and-seeding.md) for the slot overlap matrix, actual `DeskinationDbContext` configuration, `BookingDomainRules`, and canonical seed summary.
-- Consult `TODO.md` before refactoring persistence (tracks full-table `.ToListAsync()` loads and other remaining debt).
+- Consult `TODO.md` before modifying domain validation (tracks `POST /api/bookings` date and `AdvanceBookingDaysLimit` validation).
 
 ## 3. Verification
 
@@ -48,3 +48,11 @@ Whenever persisting a new `Booking` inside `POST /api/bookings` (`BeginTransacti
 dotnet build src/services/booking-api/booking-api.csproj
 dotnet test src/services/booking-api.Tests/BookingApi.Tests.csproj
 ```
+
+## 4. Pre-Commit Security & Performance Self-Check
+
+Before finalizing persistence or query changes:
+- [ ] Push filter predicates down to SQL `IQueryable` before calling `.ToListAsync()` (never load unfiltered `Users`, `Desks`, or `Bookings` tables).
+- [ ] Keep batch mutations free of per-item N+1 queries inside loops and use `.AsNoTracking()` on read-only queries.
+- [ ] Wrap multi-step conflict checks + mutations (`CreateBooking`, `UpdateBooking`, `ApproveBookingRequest`) in database transactions.
+- [ ] Verify `dotnet ef migrations has-pending-model-changes` and `SecurityAndPerformanceGuardTests` pass when modifying `DeskinationDbContext` or models.

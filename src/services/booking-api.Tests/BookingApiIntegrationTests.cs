@@ -912,4 +912,82 @@ public sealed class BookingApiIntegrationTests
         Assert.Equal("usr-uid-brand-new", newMe.GetProperty("profile").GetProperty("id").GetString());
         Assert.Equal("Brand New", newMe.GetProperty("displayName").GetString());
     }
+
+    [Fact]
+    public async Task CreateUser_RejectsNonAdminEmployee_AndPreventsAdminEmailOverwrite()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var employeeClient = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+
+        var attackWithoutRole = new CreateUserRequest(
+            Id: "usr-admin-elena",
+            Name: "Attacker",
+            Email: "attacker@acme-corp.internal",
+            Role: null);
+        var responseWithoutRole = await employeeClient.PostAsJsonAsync("/api/users", attackWithoutRole, JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, responseWithoutRole.StatusCode);
+
+        var attackWithEmployeeRole = new CreateUserRequest(
+            Id: "usr-admin-elena",
+            Name: "Attacker",
+            Email: "attacker@acme-corp.internal",
+            Role: Role.Employee);
+        var responseWithEmployeeRole = await employeeClient.PostAsJsonAsync("/api/users", attackWithEmployeeRole, JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, responseWithEmployeeRole.StatusCode);
+
+        var elena = await employeeClient.GetFromJsonAsync<User>("/api/users/usr-admin-elena", JsonOptions);
+        Assert.NotNull(elena);
+        Assert.Equal("elena.rostova@acme-corp.internal", elena.Email);
+        Assert.Equal(Role.Admin, elena.Role);
+    }
+
+    [Fact]
+    public async Task AdminOnlyPolicy_AllowsDatabaseAdminWithoutAdminJwtClaim()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var bootstrapAdminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        var createDbAdmin = new CreateUserRequest(
+            Id: "usr-db-admin",
+            Name: "Database Admin",
+            Email: "db.admin@acme-corp.internal",
+            Role: Role.Admin,
+            Department: "Security",
+            JobTitle: "Workplace Admin");
+
+        var createRes = await bootstrapAdminClient.PostAsJsonAsync("/api/users", createDbAdmin, JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+
+        using var dbAdminClientWithoutJwtClaim = factory.CreateAuthenticatedClient(
+            email: "db.admin@acme-corp.internal",
+            role: "employee",
+            uid: "uid-db-admin");
+
+        var adminCheckRes = await dbAdminClientWithoutJwtClaim.GetAsync("/api/auth/admin-check");
+        Assert.Equal(HttpStatusCode.OK, adminCheckRes.StatusCode);
+        var adminCheckPayload = await adminCheckRes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(adminCheckPayload.GetProperty("authorized").GetBoolean());
+        Assert.Equal("admin", adminCheckPayload.GetProperty("role").GetString());
+
+        var secondAdminReq = new CreateUserRequest(
+            Id: "usr-db-admin-2",
+            Name: "Second Admin",
+            Email: "second.admin@acme-corp.internal",
+            Role: Role.Admin);
+        var secondAdminRes = await dbAdminClientWithoutJwtClaim.PostAsJsonAsync("/api/users", secondAdminReq, JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, secondAdminRes.StatusCode);
+
+        using var employeeClient = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+        var employeeAdminCheck = await employeeClient.GetAsync("/api/auth/admin-check");
+        Assert.Equal(HttpStatusCode.Forbidden, employeeAdminCheck.StatusCode);
+
+        var employeeCreateUser = await employeeClient.PostAsJsonAsync("/api/users", secondAdminReq, JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, employeeCreateUser.StatusCode);
+    }
 }

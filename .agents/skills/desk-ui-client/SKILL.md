@@ -19,7 +19,7 @@ This skill guides development of the Deskination frontend (`src/clients/desk-ui`
 2. **Firebase Authentication Layer**:
    - **Config (`src/config/firebase.ts`)**: Resolves `VITE_FIREBASE_*` variables from `.env` (project `officewho-53cec`) or runtime `localStorage` fallback (`deskination_firebase_config_v1`), including optional Firebase Auth Emulator connection.
    - **Service (`src/services/authService.ts`)**: Provides `signInWithEmail`, `signUpWithEmail`, `signOutFirebaseUser`, `sendPasswordReset`, `updateCurrentUserPassword`, `getCurrentIdToken`, and `mapFirebaseUserToWorkspaceUser`.
-   - **Role Mapping**: `mapFirebaseUserToWorkspaceUser` matches the Firebase user's email (case-insensitive) against hydrated workspace `users` from `booking-api`, checks custom claims (`tokenResult.claims.role` / `admin`), and defaults new sign-ups to `'employee'`.
+   - **Role Mapping**: `mapFirebaseUserToWorkspaceUser` matches the Firebase user's email (case-insensitive) against hydrated workspace `users` from `booking-api`, checks custom claims (`tokenResult.claims.role` / `admin`), defaults new sign-ups to `'employee'`, and never accepts `'admin'` role overrides from `localStorage`.
 3. **Authenticated Backend Calls (`src/services/apiClient.ts`)**:
    - Use `apiRequest<T>(endpoint, options)` and its typed endpoint wrappers (`fetchUsers`, `fetchLocations`, `fetchDesks`, `fetchBookings`, `createBookingApi`, `resetWorkspaceApi`, etc.) to call `booking-api` (`VITE_API_BASE_URL`, default `http://localhost:8080`). `buildAuthHeaders` automatically injects `Authorization: Bearer <idToken>`.
 4. **Utilities & Build Configuration**:
@@ -37,4 +37,12 @@ This skill guides development of the Deskination frontend (`src/clients/desk-ui`
    cd src/clients/desk-ui && npm run lint && npm run build
    cd src/clients/desk-ui && npm test
    cd src/clients/desk-ui && npm run test:e2e
+   make audit-ui
    ```
+
+## Pre-Commit Security & Performance Self-Check
+
+Before finalizing any `desk-ui` change:
+- [ ] Never trust `localStorage` metadata or client-editable form fields for `role` (`admin`/`employee`); rely strictly on verified claims and backend responses.
+- [ ] Escape untrusted strings in exports (`.ics` / CSV) and never render unsanitized HTML (`dangerouslySetInnerHTML`).
+- [ ] Avoid duplicate `onAuthStateChanged` / `onIdTokenChanged` hydration bursts, handle `ApiError` failures cleanly with state rollback, and verify `npm run build` has zero Vite >500 kB chunk warnings.

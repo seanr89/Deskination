@@ -31,19 +31,25 @@ This skill guides security-focused audits and hardening across `src/clients/desk
    - **Secrets & Dependency Hygiene**:
      - Confirm `.env` and service account credentials are excluded by `.gitignore` and never committed; inspect `docker-compose.yml` for hardcoded non-dev secrets.
 
-2. **Cross-Check Detailed Vectors**:
-   - Read [references/security-audit-checklist.md](./references/security-audit-checklist.md) for Deskination's severity classification and file-by-file threat checklist.
+2. **Mandatory Audit Step Points**:
+   - **Step Point C — Route Authorization & IDOR Matrix Check**:
+     - Verify every state-changing (`POST`, `PUT`, `PATCH`, `DELETE`) endpoint under `/api/users` (except `PUT /api/users/me`, which must derive identity strictly from `ClaimsPrincipal`), `/api/locations`, `/api/desks`, and `/api/workspace` enforces `AuthPolicies.AdminOnly`.
+     - Verify `AuthPolicies.AdminOnly` (`AdminRoleAuthorizationHandler`) and `ResolveWorkspaceUserAsync` use a unified JWT + DB role source of truth and cannot diverge on admin status.
+     - Verify unauthenticated routes (`/api/health`, `/api/auth/status`) never run heavy table `CountAsync()` scans or leak sensitive environment metadata.
+   - **Step Point D — Export & Storage Sanitization Check**:
+     - Verify `.ics` and CSV exports escape RFC 5545 / spreadsheet control characters (`\r`, `\n`, `\`, `;`, `,`).
+     - Verify `localStorage` metadata never acts as an authority for `Role` (especially in `mapFirebaseUserToWorkspaceUser`).
 
-3. **Run Verification & Dependency Audits**:
-   - Check backend package advisories and build integrity:
+3. **Cross-Check Detailed Vectors**:
+   - Read [references/security-audit-checklist.md](./references/security-audit-checklist.md) for Deskination's severity classification, route authorization matrix, and file-by-file threat checklist.
+
+4. **Run Verification & Dependency Audits**:
+   - Run the backend, frontend, guard tests, and dependency audits:
      ```bash
-     dotnet list src/services/booking-api/booking-api.csproj package --vulnerable --include-transitive
+     make audit
      dotnet test src/services/booking-api.Tests
-     ```
-   - Check frontend dependency advisories and type/build checks:
-     ```bash
-     cd src/clients/desk-ui && npm audit --omit=dev && npm run lint && npm test
+     cd src/clients/desk-ui && npm run lint && npm test
      ```
 
-4. **Report Findings Clearly**:
+5. **Report Findings Clearly**:
    - Group findings by severity (`Critical`, `High`, `Medium`, `Low`), citing exact `file:line`, exploit scenario, and concrete remediation. Do not report speculative vulnerabilities without reading the target code.

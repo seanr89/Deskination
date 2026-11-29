@@ -1,0 +1,250 @@
+using System.Text.RegularExpressions;
+using BookingApi.Auth;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace BookingApi.Tests;
+
+/// <summary>
+/// Automated architectural guards preventing regressions in endpoint authorization,
+/// full-table in-memory loading, and N+1 database queries inside loops.
+/// </summary>
+public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory factory)
+    : IClassFixture<TestWebApplicationFactory>
+{
+    private static readonly Regex UnfilteredFullTableToListRegex = new(
+        @"db\.(Users|Desks|Bookings)\s*(?:\.\s*AsNoTracking\s*\(\s*\))?\s*\.\s*ToListAsync\s*\(",
+        RegexOptions.Compiled | RegexOptions.Multiline);
+
+    private static readonly Regex AsyncDbQueryCallRegex = new(
+        @"\.(FindAsync|FirstOrDefaultAsync|ToListAsync|CountAsync)\s*\(",
+        RegexOptions.Compiled);
+
+    private static readonly Regex LoopKeywordRegex = new(
+        @"\b(foreach|for)\s*\(",
+        RegexOptions.Compiled);
+
+    private static readonly HashSet<string> MutationMethods = new(StringComparer.OrdinalIgnoreCase)
+    {
+        HttpMethods.Post,
+        HttpMethods.Put,
+        HttpMethods.Patch,
+        HttpMethods.Delete
+    };
+
+    [Fact]
+    public void AllEndpoints_EnforceExpectedAuthorizationPolicies()
+    {
+        var endpointDataSource = factory.Services.GetRequiredService<EndpointDataSource>();
+        var routeEndpoints = endpointDataSource.Endpoints.OfType<RouteEndpoint>().ToList();
+
+        Assert.NotEmpty(routeEndpoints);
+
+        var violations = new List<string>();
+
+        foreach (var endpoint in routeEndpoints)
+        {
+            var rawPattern = endpoint.RoutePattern.RawText ?? string.Empty;
+            var pattern = rawPattern.StartsWith('/') ? rawPattern : $"/{rawPattern}";
+            var methods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [];
+            var authorizeData = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>();
+
+            var isAllowAnonymous =
+                string.Equals(pattern, "/api/health", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pattern, "/api/auth/status", StringComparison.OrdinalIgnoreCase) ||
+                pattern.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase);
+
+            if (isAllowAnonymous)
+            {
+                continue;
+            }
+
+            var methodSummary = methods.Count > 0 ? string.Join(",", methods) : "*";
+
+            if (authorizeData.Count == 0)
+            {
+                violations.Add($"Route '{methodSummary} {pattern}' is missing authorization metadata.");
+                continue;
+            }
+
+            var requiresAdmin =
+                RequiresAdminPolicy(pattern, methods);
+
+            if (requiresAdmin &&
+                !authorizeData.Any(a => string.Equals(a.Policy, AuthPolicies.AdminOnly, StringComparison.Ordinal)))
+            {
+                violations.Add($"Route '{methodSummary} {pattern}' must require policy '{AuthPolicies.AdminOnly}'.");
+            }
+        }
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
+    public void EndpointsAndAuth_DoNotLoadUnfilteredFullTablesIntoMemory()
+    {
+        var violations = new List<string>();
+
+        foreach (var filePath in GetBackendAuthAndEndpointFiles())
+        {
+            var content = File.ReadAllText(filePath);
+            var matches = UnfilteredFullTableToListRegex.Matches(content);
+            foreach (Match match in matches)
+            {
+                violations.Add($"{Path.GetFileName(filePath)}: unfiltered full-table query '{match.Value.Trim()}'.");
+            }
+        }
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
+    public void EndpointsAndAuth_DoNotExecuteDbQueriesInsideLoops()
+    {
+        var violations = new List<string>();
+
+        foreach (var filePath in GetBackendAuthAndEndpointFiles())
+        {
+            var lines = File.ReadAllLines(filePath);
+            var braceDepth = 0;
+            var pendingLoopHeader = false;
+            var headerParenDepth = 0;
+            var awaitingLoopBodyBrace = false;
+            var loopBraceDepths = new Stack<int>();
+
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var line = StripLineComment(lines[i]);
+
+                if (!pendingLoopHeader && !awaitingLoopBodyBrace && LoopKeywordRegex.IsMatch(line))
+                {
+                    pendingLoopHeader = true;
+                    headerParenDepth = 0;
+                }
+
+                if (loopBraceDepths.Count > 0)
+                {
+                    var match = AsyncDbQueryCallRegex.Match(line);
+                    if (match.Success)
+                    {
+                        violations.Add(
+                            $"{Path.GetFileName(filePath)}:{i + 1}: potential N+1 DB call '{match.Value.Trim()}' inside loop.");
+                    }
+                }
+
+                foreach (var ch in line)
+                {
+                    if (pendingLoopHeader)
+                    {
+                        if (ch == '(')
+                        {
+                            headerParenDepth++;
+                        }
+                        else if (ch == ')')
+                        {
+                            headerParenDepth--;
+                            if (headerParenDepth <= 0)
+                            {
+                                pendingLoopHeader = false;
+                                awaitingLoopBodyBrace = true;
+                            }
+                        }
+
+                        continue;
+                    }
+
+                    if (ch == '{')
+                    {
+                        braceDepth++;
+                        if (awaitingLoopBodyBrace)
+                        {
+                            loopBraceDepths.Push(braceDepth);
+                            awaitingLoopBodyBrace = false;
+                        }
+                    }
+                    else if (ch == '}')
+                    {
+                        if (loopBraceDepths.Count > 0 && loopBraceDepths.Peek() == braceDepth)
+                        {
+                            loopBraceDepths.Pop();
+                        }
+
+                        braceDepth = Math.Max(0, braceDepth - 1);
+                    }
+                    else if (ch == ';' && awaitingLoopBodyBrace)
+                    {
+                        awaitingLoopBodyBrace = false;
+                    }
+                }
+            }
+        }
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    private static bool RequiresAdminPolicy(string pattern, IReadOnlyList<string> methods)
+    {
+        if (string.Equals(pattern, "/api/auth/admin-check", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (pattern.EndsWith("/approve", StringComparison.OrdinalIgnoreCase) ||
+            pattern.EndsWith("/reject", StringComparison.OrdinalIgnoreCase))
+        {
+            return methods.Any(m => string.Equals(m, HttpMethods.Post, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var hasMutationMethod = methods.Any(m => MutationMethods.Contains(m));
+        if (!hasMutationMethod)
+        {
+            return false;
+        }
+
+        if (pattern.StartsWith("/api/users", StringComparison.OrdinalIgnoreCase))
+        {
+            var isSelfProfileUpdate =
+                string.Equals(pattern, "/api/users/me", StringComparison.OrdinalIgnoreCase) &&
+                methods.All(m => string.Equals(m, HttpMethods.Put, StringComparison.OrdinalIgnoreCase));
+            return !isSelfProfileUpdate;
+        }
+
+        return pattern.StartsWith("/api/locations", StringComparison.OrdinalIgnoreCase) ||
+               pattern.StartsWith("/api/desks", StringComparison.OrdinalIgnoreCase) ||
+               pattern.StartsWith("/api/workspace", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IReadOnlyList<string> GetBackendAuthAndEndpointFiles()
+    {
+        var apiRoot = LocateBookingApiDirectory();
+        var authFiles = Directory.GetFiles(Path.Combine(apiRoot, "Auth"), "*.cs");
+        var endpointFiles = Directory.GetFiles(Path.Combine(apiRoot, "Endpoints"), "*.cs");
+        return authFiles.Concat(endpointFiles).OrderBy(p => p, StringComparer.Ordinal).ToList();
+    }
+
+    private static string LocateBookingApiDirectory()
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        while (current is not null)
+        {
+            var candidate = Path.Combine(current.FullName, "src", "services", "booking-api");
+            if (Directory.Exists(candidate))
+            {
+                return candidate;
+            }
+
+            current = current.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate 'src/services/booking-api' from test base directory.");
+    }
+
+    private static string StripLineComment(string line)
+    {
+        var commentIndex = line.IndexOf("//", StringComparison.Ordinal);
+        return commentIndex >= 0 ? line[..commentIndex] : line;
+    }
+}

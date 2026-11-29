@@ -12,7 +12,7 @@ UI_DIR := src/clients/desk-ui
         db-migrate db-migration-add db-migration-script \
         docker-build up docker-up down docker-down logs docker-logs docker-reset \
         dev dev-docker dev-api dev-ui \
-        lint test test-api test-ui test-e2e clean
+        lint test test-api test-ui test-e2e audit audit-api audit-ui clean
 
 help: ## Show available Makefile targets
 	@echo "Deskination — Available Make Targets"
@@ -96,6 +96,19 @@ test-ui: ## Run Vitest unit tests for desk-ui
 
 test-e2e: ## Run Playwright end-to-end tests for desk-ui
 	cd $(UI_DIR) && ([ -d node_modules ] || npm ci) && npm run test:e2e
+
+audit: audit-api audit-ui ## Run .NET NuGet and frontend npm production dependency vulnerability audits
+
+audit-api: ## Check booking-api NuGet dependencies for known vulnerabilities
+	@out=$$(dotnet list $(API_PROJECT) package --vulnerable --include-transitive); \
+	echo "$$out"; \
+	if echo "$$out" | grep -qi "has the following vulnerable packages"; then \
+		echo "Vulnerable NuGet packages detected in $(API_PROJECT)"; \
+		exit 1; \
+	fi
+
+audit-ui: ## Check desk-ui production npm dependencies for critical vulnerabilities (and report high advisories)
+	cd $(UI_DIR) && ([ -d node_modules ] || npm ci) && npm audit --omit=dev --audit-level=critical
 
 clean: ## Remove .NET build outputs and frontend dist directory
 	dotnet clean $(API_PROJECT)

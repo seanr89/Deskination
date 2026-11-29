@@ -2,7 +2,9 @@ using System.Security.Claims;
 using BookingApi.Data;
 using BookingApi.Models;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 
 namespace BookingApi.Auth;
@@ -62,12 +64,14 @@ public static class FirebaseAuthExtensions
                 };
             });
 
+        services.AddScoped<IAuthorizationHandler, AdminRoleAuthorizationHandler>();
+
         services.AddAuthorizationBuilder()
             .AddPolicy(AuthPolicies.EmployeeOrAdmin, policy =>
                 policy.RequireAuthenticatedUser())
             .AddPolicy(AuthPolicies.AdminOnly, policy =>
                 policy.RequireAuthenticatedUser()
-                      .RequireAssertion(ctx => ctx.User.IsAdminUser()));
+                      .AddRequirements(new AdminRoleRequirement()));
 
         return services;
     }
@@ -199,6 +203,38 @@ public static class FirebaseAuthExtensions
     {
         var resolved = await principal.ResolveAuthenticatedUserAsync(db);
         return resolved.Profile;
+    }
+}
+
+public sealed class AdminRoleRequirement : IAuthorizationRequirement;
+
+public sealed class AdminRoleAuthorizationHandler(IServiceProvider serviceProvider)
+    : AuthorizationHandler<AdminRoleRequirement>
+{
+    protected override async Task HandleRequirementAsync(
+        AuthorizationHandlerContext context,
+        AdminRoleRequirement requirement)
+    {
+        if (context.User.Identity?.IsAuthenticated != true)
+        {
+            return;
+        }
+
+        if (context.User.IsAdminUser())
+        {
+            context.Succeed(requirement);
+            return;
+        }
+
+        var db = serviceProvider.GetService<DeskinationDbContext>();
+        if (db is not null)
+        {
+            var resolved = await context.User.ResolveAuthenticatedUserAsync(db);
+            if (resolved.Role == Role.Admin)
+            {
+                context.Succeed(requirement);
+            }
+        }
     }
 }
 

@@ -186,7 +186,7 @@ export function mapFirebaseUserToWorkspaceUser(
         firebaseUser.displayName ||
         storedMeta?.displayName ||
         matchedWorkspaceUser.name,
-      role: claimRole || overrideMeta?.role || storedMeta?.role || matchedWorkspaceUser.role,
+      role: claimRole || matchedWorkspaceUser.role,
       department:
         overrideMeta?.department ||
         storedMeta?.department ||
@@ -204,8 +204,7 @@ export function mapFirebaseUserToWorkspaceUser(
     storedMeta?.displayName ||
     (normalizedEmail ? formatNameFromEmail(normalizedEmail) : 'Workspace Member');
 
-  const resolvedRole: Role =
-    claimRole || overrideMeta?.role || storedMeta?.role || 'employee';
+  const resolvedRole: Role = claimRole || 'employee';
 
   const resolvedDepartment =
     overrideMeta?.department ||
