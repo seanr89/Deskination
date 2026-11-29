@@ -82,6 +82,15 @@ jobs:
       - name: Build Booking API
         run: dotnet build src/services/booking-api/booking-api.csproj --no-restore -c Release
 
+      - name: Audit .NET NuGet dependencies
+        run: |
+          out=$(dotnet list src/services/booking-api/booking-api.csproj package --vulnerable --include-transitive)
+          echo "$out"
+          if echo "$out" | grep -qi "has the following vulnerable packages"; then
+            echo "::error::Vulnerable NuGet packages detected in booking-api."
+            exit 1
+          fi
+
       - name: Run xUnit integration tests
         run: >
           dotnet test src/services/booking-api.Tests/BookingApi.Tests.csproj
@@ -121,6 +130,14 @@ jobs:
 
       - name: Install npm dependencies
         run: npm ci
+
+      - name: Audit production npm dependencies (critical gate)
+        run: npm audit --omit=dev --audit-level=critical
+
+      # Tracking transitive @grpc/grpc-js <=1.13.5 high advisory under Issue #41
+      - name: Audit production npm dependencies (high advisory check)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Type-check TypeScript
         run: npm run lint

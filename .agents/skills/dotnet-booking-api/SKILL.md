@@ -25,7 +25,7 @@ All C# models and DTOs in `src/services/booking-api/Models/DeskBookingModels.cs`
 - **Firebase JWT Bearer (`AddFirebaseAuthentication`)**:
   - Reads `Firebase:ProjectId` (default `"officewho-53cec"`), configuring `Authority = https://securetoken.google.com/{ProjectId}` and `ValidAudience = {ProjectId}`.
   - Extracts UID (`user_id`, `ClaimTypes.NameIdentifier`, `sub`) and email (`email`, `ClaimTypes.Email`).
-  - Registers `AuthPolicies.EmployeeOrAdmin` (`RequireAuthenticatedUser()`) and `AuthPolicies.AdminOnly` (`role=admin`, `admin=true`, or `elena.rostova@acme-corp.internal`).
+  - Registers `AuthPolicies.EmployeeOrAdmin` (`RequireAuthenticatedUser()`) and `AuthPolicies.AdminOnly` (`AdminRoleAuthorizationHandler`: verified claims `role=admin`, `admin=true`, `elena.rostova@acme-corp.internal`, or DB `Role.Admin`).
   - `ResolveAuthenticatedUserAsync(db)` / `ResolveWorkspaceUserAsync(db)` queries `db.Users` via targeted email or UID lookup (without loading the full `Users` table) and synthesizes a fallback profile if not yet persisted.
 - **Testability**: `Program.cs` ends with `public partial class Program;` for `WebApplicationFactory<Program>`.
 
@@ -38,7 +38,7 @@ All C# models and DTOs in `src/services/booking-api/Models/DeskBookingModels.cs`
   - `GET /api/auth/me` (`EmployeeOrAdmin`): returns `AuthenticatedUserResponse`.
   - `GET /api/auth/admin-check` (`AdminOnly`): verifies admin policy enforcement.
 - **Users (`Endpoints/UsersEndpoints.cs`, `/api/users`, `EmployeeOrAdmin`)**:
-  - `GET /api/users` (optional `search`, `department`, `role`), `GET /api/users/me`, `PUT /api/users/me`, `GET /api/users/{id}`, `POST /api/users`, `GET /api/users/{id}/stats` (`referenceDate`, `month`).
+  - `GET /api/users` (optional `search`, `department`, `role`), `GET /api/users/me`, `PUT /api/users/me`, `GET /api/users/{id}`, `POST /api/users` (`AdminOnly`), `GET /api/users/{id}/stats` (`referenceDate`, `month`).
 - **Locations (`Endpoints/LocationsEndpoints.cs`, `/api/locations`, `EmployeeOrAdmin`)**:
   - `GET /api/locations`, `GET /api/locations/{id}`, `POST /api/locations` (`AdminOnly`), `PUT /api/locations/{id}` (`AdminOnly`), `DELETE /api/locations/{id}` (`AdminOnly`, cascades desks/bookings), `PUT /api/locations/{locationId}/floors/{floorId}/elements` (`AdminOnly`), `GET /api/locations/{id}/occupancy?date=YYYY-MM-DD`, `GET /api/locations/{id}/occupancy/range?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD`, `GET /api/locations/{id}/colleagues?date=YYYY-MM-DD`.
 - **Desks (`Endpoints/DesksEndpoints.cs`, `/api/desks`, `EmployeeOrAdmin`)**:
@@ -58,4 +58,13 @@ All C# models and DTOs in `src/services/booking-api/Models/DeskBookingModels.cs`
 ```bash
 dotnet build src/services/booking-api/booking-api.csproj
 dotnet test src/services/booking-api.Tests/BookingApi.Tests.csproj
+make audit-api
 ```
+
+## 6. Pre-Commit Security & Performance Self-Check
+
+Before finalizing any `booking-api` change:
+- [ ] Every new/modified route explicitly declares authorization (`EmployeeOrAdmin` or `AdminOnly`), and all admin/user/location/desk/workspace mutations require `AdminOnly` (except `PUT /api/users/me`, which trusts `ClaimsPrincipal` only).
+- [ ] No unfiltered `.ToListAsync()` on `Users`, `Desks`, or `Bookings` before `.Where(...)`, and no EF Core queries inside `foreach`/`for` loops.
+- [ ] Read queries use `.AsNoTracking()` and avoid unindexed `.ToLower()` column wrappers or duplicate `FirstOrDefaultAsync` + `FindAsync` lookups.
+- [ ] `SecurityAndPerformanceGuardTests` and `make audit-api` pass with zero warnings.

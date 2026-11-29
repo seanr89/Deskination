@@ -140,7 +140,6 @@ public static class UsersEndpoints
 
         group.MapPost("/", async (
             CreateUserRequest request,
-            ClaimsPrincipal principal,
             DeskinationDbContext db) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Email))
@@ -149,10 +148,6 @@ public static class UsersEndpoints
             }
 
             var requestedRole = request.Role ?? Role.Employee;
-            if (requestedRole == Role.Admin && !principal.IsAdminUser())
-            {
-                return Results.Forbid();
-            }
 
             var normalizedEmail = request.Email.Trim();
             var emailLower = normalizedEmail.ToLowerInvariant();
@@ -197,6 +192,7 @@ public static class UsersEndpoints
             await db.SaveChangesAsync();
             return Results.Created($"/api/users/{created.Id}", created);
         })
+        .RequireAuthorization(AuthPolicies.AdminOnly)
         .WithName("CreateUser")
         .WithSummary("Creates or updates a custom workspace user.");
 

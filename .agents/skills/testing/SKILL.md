@@ -20,6 +20,7 @@ Run suites via the root `Makefile` or directly in each project directory:
    dotnet test src/services/booking-api.Tests
    ```
    - Uses `TestWebApplicationFactory` and `TestAuthHandler` (`X-Test-User-Email`, `X-Test-User-Role`, `X-Test-User-Uid`, `X-Test-User-Name`) with isolated relational SQLite (`DataSource=:memory:`) databases, `ApplyDatabaseMigrationsAsync`, and `DeskinationSeeder.EnsureSeededAsync`.
+   - Includes `SecurityAndPerformanceGuardTests.cs` to verify endpoint authorization policies (`EmployeeOrAdmin`/`AdminOnly`) and flag unfiltered full-table `.ToListAsync()` loads or DB queries inside loops.
 2. **Frontend Vitest Unit Tests (`src/clients/desk-ui`)**:
    ```bash
    cd src/clients/desk-ui && npm test
@@ -30,9 +31,9 @@ Run suites via the root `Makefile` or directly in each project directory:
    cd src/clients/desk-ui && npm run test:e2e
    ```
    - Runs `playwright test` on Chromium and automatically starts `vite --port=4173 --host=127.0.0.1` (configured in `src/clients/desk-ui/playwright.config.ts`).
-4. **Full Workspace Verification (`Makefile`)**:
+4. **Full Workspace Verification & Dependency Audits (`Makefile`)**:
    ```bash
-   make lint && make test
+   make lint && make test && make audit
    ```
 
 ## Authoring Standards
@@ -42,3 +43,9 @@ Run suites via the root `Makefile` or directly in each project directory:
 - **No Boot-Time Mock Pollution**: Keep `e2e/auth-and-api-gate.spec.ts` passing—never seed `deskination_*` or `flexdesk_*` domain mock keys into `localStorage` automatically on app boot.
 - **Deterministic Dates & Strict Locators**: Pass explicit `YYYY-MM-DD` dates or stub clocks in unit tests; scope Playwright queries (`getByRole('main')`, `getByRole('heading', { name })`, or `{ exact: true }`) so duplicate button or hub labels do not fail strict mode.
 - **Honest Reporting**: Only claim tests pass after running them on the final edit with zero skipped or weakened assertions.
+
+## Pre-Commit Security & Performance Self-Check
+
+- [ ] Include regression tests for any new/modified authorization rule, IDOR guard, or query filter.
+- [ ] Keep `SecurityAndPerformanceGuardTests` passing without weakening route policy or loop/full-table scan assertions.
+- [ ] Run `make audit` after changing dependencies (`*.csproj` or `package.json`).

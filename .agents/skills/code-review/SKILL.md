@@ -27,6 +27,17 @@ This skill defines the standard review workflow for changes in Deskination (`src
    - **Performance & EF Core Query Hygiene**:
      - Flag full-table `.ToListAsync()` loads followed by in-memory `.Where(...)` filtering when an `IQueryable` predicate can run in SQL.
      - Flag N+1 database queries inside loops (such as per-item `FindAsync`), missing `AsNoTracking()` on read-only queries, and unbounded UI re-renders or missing Vite chunk boundaries.
+   - **Mandatory Regression Step Points (Security & Performance)**:
+     - **Step Point A — EF Core Query & Index Hygiene Check**: Scan every changed file in `src/services/booking-api/Endpoints/` and `Auth/` for:
+       1. Unfiltered `db.<Set>.ToListAsync()` or `db.<Set>.AsNoTracking().ToListAsync()` prior to `.Where(...)` on `Users`, `Desks`, or `Bookings`.
+       2. Database queries (`FindAsync`, `FirstOrDefaultAsync`, `ToListAsync`, `CountAsync`) inside `foreach` or `for` loops (N+1 pattern).
+       3. Unindexed `.ToLower()` column wrappers on primary keys or unique-indexed columns (`u.Id.ToLower()`, `u.Email.ToLower()`).
+       4. Double-fetch before update (`FirstOrDefaultAsync` followed by `FindAsync` on the same primary key).
+       5. Enum query parameters that fail to parse `snake_case` wire values alongside `PascalCase`.
+     - **Step Point B — Frontend Network & Hydration Check**: Verify changes in `src/clients/desk-ui/src/hooks/` or `context/` do not introduce:
+       1. Duplicate auth state listeners (`onAuthStateChanged` + `onIdTokenChanged`) triggering duplicate workspace hydrations.
+       2. Unbounded full-history booking fetches without date bounds or scoping.
+       3. Unawaited optimistic mutations lacking rollback handlers on API failure.
    - **Code Quality, Maintainability & Copy**:
      - Flag duplicated business logic, overly large monolithic handlers/components that should share helpers, missing docstrings on new public APIs, and unintended `"enterprise"` copy (Deskination is a lightweight single-company internal tool).
    - **Accessibility & UI Standards**:

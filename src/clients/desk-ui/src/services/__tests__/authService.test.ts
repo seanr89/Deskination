@@ -301,11 +301,39 @@ describe('authService', () => {
         id: 'usr-uid-meta-1',
         name: 'Override Name',
         email: 'jordan.lee@acme-corp.internal',
-        role: 'admin',
+        role: 'employee',
         department: 'Architecture',
         jobTitle: 'Principal Architect',
         avatarColor: 'bg-rose-600',
       });
+    });
+
+    it('never grants admin role from localStorage metadata for unmatched or matched employees', () => {
+      const unmatchedFbUser = createMockFirebaseUser({
+        uid: 'uid-tamper-1',
+        email: 'tamper.user@acme-corp.internal',
+        displayName: 'Tamper User',
+      });
+
+      saveUserProfileMetadata('uid-tamper-1', {
+        role: 'admin',
+        department: 'Engineering',
+      });
+
+      const unmatchedMapped = mapFirebaseUserToWorkspaceUser(unmatchedFbUser, existingUsers);
+      expect(unmatchedMapped.role).toBe('employee');
+
+      const sarahFbUser = createMockFirebaseUser({
+        uid: 'fb-sarah',
+        email: 'sarah.chen@acme-corp.internal',
+      });
+
+      saveUserProfileMetadata('fb-sarah', {
+        role: 'admin',
+      });
+
+      const matchedMapped = mapFirebaseUserToWorkspaceUser(sarahFbUser, existingUsers);
+      expect(matchedMapped.role).toBe('employee');
     });
 
     it('applies overrideMeta and stored metadata onto matched existing workspace users', () => {
