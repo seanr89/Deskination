@@ -19,11 +19,44 @@ public static class DesksEndpoints
             string? locationId = null,
             string? floorId = null,
             string? zoneId = null,
-            DeskType? deskType = null,
-            DeskAllocationType? allocationType = null,
-            DeskStatus? status = null,
+            string? deskType = null,
+            string? allocationType = null,
+            string? status = null,
             string? search = null) =>
         {
+            DeskType? parsedDeskType = null;
+            if (!string.IsNullOrWhiteSpace(deskType))
+            {
+                if (!EnumQueryParser.TryParseEnum<DeskType>(deskType, out var deskTypeValue))
+                {
+                    return Results.BadRequest(new { message = $"Invalid deskType '{deskType}'." });
+                }
+
+                parsedDeskType = deskTypeValue;
+            }
+
+            DeskAllocationType? parsedAllocationType = null;
+            if (!string.IsNullOrWhiteSpace(allocationType))
+            {
+                if (!EnumQueryParser.TryParseEnum<DeskAllocationType>(allocationType, out var allocationValue))
+                {
+                    return Results.BadRequest(new { message = $"Invalid allocationType '{allocationType}'." });
+                }
+
+                parsedAllocationType = allocationValue;
+            }
+
+            DeskStatus? parsedStatus = null;
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                if (!EnumQueryParser.TryParseEnum<DeskStatus>(status, out var statusValue))
+                {
+                    return Results.BadRequest(new { message = $"Invalid desk status '{status}'." });
+                }
+
+                parsedStatus = statusValue;
+            }
+
             IQueryable<Desk> query = db.Desks.AsNoTracking();
 
             if (!string.IsNullOrWhiteSpace(locationId))
@@ -44,15 +77,15 @@ public static class DesksEndpoints
                 query = query.Where(d => d.ZoneId == zn);
             }
 
-            if (deskType.HasValue)
+            if (parsedDeskType.HasValue)
             {
-                var targetDeskType = deskType.Value;
+                var targetDeskType = parsedDeskType.Value;
                 query = query.Where(d => d.DeskType == targetDeskType);
             }
 
-            if (allocationType.HasValue)
+            if (parsedAllocationType.HasValue)
             {
-                var targetAllocation = allocationType.Value;
+                var targetAllocation = parsedAllocationType.Value;
                 if (targetAllocation == DeskAllocationType.Unreserved)
                 {
                     query = query.Where(d => d.AllocationType == null || d.AllocationType == DeskAllocationType.Unreserved);
@@ -63,9 +96,9 @@ public static class DesksEndpoints
                 }
             }
 
-            if (status.HasValue)
+            if (parsedStatus.HasValue)
             {
-                var targetStatus = status.Value;
+                var targetStatus = parsedStatus.Value;
                 query = query.Where(d => d.Status == targetStatus);
             }
 
@@ -186,6 +219,17 @@ public static class DesksEndpoints
                 return Results.BadRequest(new { message = "Desk Code and LocationId are required." });
             }
 
+            var position = request.Position ?? new DeskPosition(50, 50);
+            if (!BookingDomainRules.IsValidDeskPosition(position))
+            {
+                return Results.BadRequest(new { message = "Desk Position X and Y coordinates must be between 0 and 100." });
+            }
+
+            if (!BookingDomainRules.IsValidDeskRotation(request.Rotation))
+            {
+                return Results.BadRequest(new { message = "Desk Rotation must be 0, 90, 180, or 270 degrees." });
+            }
+
             var deskId = !string.IsNullOrWhiteSpace(request.Id)
                 ? request.Id.Trim()
                 : $"desk-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}-{Guid.NewGuid().ToString("N")[..4]}";
@@ -205,7 +249,7 @@ public static class DesksEndpoints
                 RequiresApproval: request.AllocationType == DeskAllocationType.RequiresApproval ? true : request.RequiresApproval,
                 Equipment: request.Equipment ?? ["Single 27\" 4K Monitor", "USB-C Dock"],
                 Status: request.Status ?? DeskStatus.Active,
-                Position: request.Position ?? new DeskPosition(50, 50),
+                Position: position,
                 Rotation: request.Rotation,
                 Notes: request.Notes
             );
@@ -221,6 +265,18 @@ public static class DesksEndpoints
 
         group.MapPut("/{id}", async (string id, Desk updated, DeskinationDbContext db) =>
         {
+            if (!BookingDomainRules.IsValidDeskPosition(updated.Position))
+            {
+                return Results.BadRequest(new { message = "Desk Position X and Y coordinates must be between 0 and 100." });
+            }
+
+            if (!BookingDomainRules.IsValidDeskRotation(updated.Rotation))
+            {
+                return Results.BadRequest(new { message = "Desk Rotation must be 0, 90, 180, or 270 degrees." });
+            }
+
+            await using var tx = await db.Database.BeginTransactionAsync();
+
             var existing = await db.Desks.FindAsync(id);
             if (existing is null)
             {
@@ -231,6 +287,18 @@ public static class DesksEndpoints
             db.Entry(existing).State = EntityState.Detached;
             db.Desks.Update(normalized);
             await db.SaveChangesAsync();
+
+            if (!string.Equals(existing.Code, normalized.Code, StringComparison.Ordinal) ||
+                !string.Equals(existing.Name, normalized.Name, StringComparison.Ordinal))
+            {
+                await db.Bookings
+                    .Where(b => b.DeskId == id)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(b => b.DeskCode, normalized.Code)
+                        .SetProperty(b => b.DeskName, normalized.Name));
+            }
+
+            await tx.CommitAsync();
 
             return Results.Ok(normalized);
         })
@@ -276,6 +344,16 @@ public static class DesksEndpoints
             UpdateDeskPositionRequest request,
             DeskinationDbContext db) =>
         {
+            if (!BookingDomainRules.IsValidDeskPosition(request.Position))
+            {
+                return Results.BadRequest(new { message = "Desk Position X and Y coordinates must be between 0 and 100." });
+            }
+
+            if (!BookingDomainRules.IsValidDeskRotation(request.Rotation))
+            {
+                return Results.BadRequest(new { message = "Desk Rotation must be 0, 90, 180, or 270 degrees." });
+            }
+
             var existing = await db.Desks.FindAsync(id);
             if (existing is null)
             {
@@ -309,6 +387,19 @@ public static class DesksEndpoints
             if (updateMap.Count == 0)
             {
                 return Results.Ok(Array.Empty<Desk>());
+            }
+
+            foreach (var item in updateMap.Values)
+            {
+                if (!BookingDomainRules.IsValidDeskPosition(item.Position))
+                {
+                    return Results.BadRequest(new { message = $"Desk '{item.Id}' Position X and Y coordinates must be between 0 and 100." });
+                }
+
+                if (!BookingDomainRules.IsValidDeskRotation(item.Rotation))
+                {
+                    return Results.BadRequest(new { message = $"Desk '{item.Id}' Rotation must be 0, 90, 180, or 270 degrees." });
+                }
             }
 
             await using var tx = await db.Database.BeginTransactionAsync();

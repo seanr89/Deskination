@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using BookingApi.Models;
 using Microsoft.EntityFrameworkCore;
@@ -98,8 +99,31 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
 
 public static class BookingDomainRules
 {
+    public static DateOnly GetTodayUtcDate() =>
+        DateOnly.FromDateTime(DateTime.UtcNow);
+
     public static string GetTodayUtcDateString() =>
-        DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    public static bool TryParseIsoDate(string? value, out DateOnly parsedDate) =>
+        DateOnly.TryParseExact(
+            value?.Trim(),
+            "yyyy-MM-dd",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out parsedDate);
+
+    public static bool IsValidDeskPosition(DeskPosition? position) =>
+        position is not null &&
+        double.IsFinite(position.X) &&
+        double.IsFinite(position.Y) &&
+        position.X >= 0 &&
+        position.X <= 100 &&
+        position.Y >= 0 &&
+        position.Y <= 100;
+
+    public static bool IsValidDeskRotation(int? rotation) =>
+        rotation is null or 0 or 90 or 180 or 270;
 
     public static bool SlotsOverlap(SlotType existing, SlotType requested) =>
         existing == SlotType.FullDay ||

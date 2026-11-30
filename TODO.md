@@ -53,5 +53,5 @@ Generated from a codebase review of `src/services/booking-api` and `src/clients/
 - [x] **N+1 query pattern in `BatchUpdateDeskPositions`**
   - Updated `PATCH /api/desks/positions` (`DesksEndpoints.cs`) to deduplicate updates, load all target desks in a single `Where(d => targetIds.Contains(d.Id))` query, and persist via `db.Desks.UpdateRange(...)`.
 
-- [ ] **Missing date & policy validation on booking creation**
-  - `POST /api/bookings` (`BookingsEndpoints.cs`) does not validate `YYYY-MM-DD` date formatting or enforce `Location.AdvanceBookingDaysLimit`.
+- [x] **Missing date & policy validation on booking creation**
+  - `POST /api/bookings` (`BookingsEndpoints.cs`) validates `YYYY-MM-DD` date formatting, rejects past dates, and enforces `Location.AdvanceBookingDaysLimit`.

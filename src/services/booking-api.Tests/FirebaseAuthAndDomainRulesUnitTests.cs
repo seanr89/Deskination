@@ -625,9 +625,12 @@ public sealed class FirebaseAuthAndDomainRulesUnitTests
         const string designatedDeskId = "desk-ldn-404";
 
         // 1. Non-admin without isApprovalRequest gets 403 Forbidden
+        var futureDay1 = BookingDomainRules.GetTodayUtcDate().AddDays(5).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var futureDay2 = BookingDomainRules.GetTodayUtcDate().AddDays(6).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
         var directAttempt = new CreateBookingRequest(
             DeskId: designatedDeskId,
-            Date: "2026-11-20",
+            Date: futureDay1,
             Slot: SlotType.FullDay
         );
         var forbiddenRes = await marcusClient.PostAsJsonAsync("/api/bookings", directAttempt, JsonOptions);
@@ -641,7 +644,7 @@ public sealed class FirebaseAuthAndDomainRulesUnitTests
         // 2. Non-admin with isApprovalRequest=true gets 201 Created with PendingApproval status
         var approvalAttempt = new CreateBookingRequest(
             DeskId: designatedDeskId,
-            Date: "2026-11-20",
+            Date: futureDay1,
             Slot: SlotType.FullDay,
             ApprovalReason: "Co-locating with frontend team while Sarah is travelling",
             IsApprovalRequest: true
@@ -658,7 +661,7 @@ public sealed class FirebaseAuthAndDomainRulesUnitTests
         // 3. Admin booking the same designated desk directly gets 201 Created with Confirmed status
         var adminBooking = new CreateBookingRequest(
             DeskId: designatedDeskId,
-            Date: "2026-11-21",
+            Date: futureDay2,
             Slot: SlotType.FullDay,
             Notes: "Facilities equipment audit"
         );
@@ -680,7 +683,7 @@ public sealed class FirebaseAuthAndDomainRulesUnitTests
             email: "sarah.chen@acme-corp.internal",
             role: "employee");
 
-        const string testDate = "2026-11-25";
+        var testDate = BookingDomainRules.GetTodayUtcDate().AddDays(7).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
         // 1. Morning booking on desk-ldn-401 succeeds
         var firstMorning = new CreateBookingRequest(
@@ -823,5 +826,61 @@ public sealed class FirebaseAuthAndDomainRulesUnitTests
         var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
 
         Assert.Equal("Npgsql.EntityFrameworkCore.PostgreSQL", db.Database.ProviderName);
+    }
+
+    [Theory]
+    [InlineData("pending_approval", BookingStatus.PendingApproval)]
+    [InlineData("PendingApproval", BookingStatus.PendingApproval)]
+    [InlineData("checked_in", BookingStatus.CheckedIn)]
+    [InlineData("CONFIRMED", BookingStatus.Confirmed)]
+    public void EnumQueryParser_ParsesSnakeCaseAndPascalCaseBookingStatuses(string raw, BookingStatus expected)
+    {
+        var ok = EnumQueryParser.TryParseEnum<BookingStatus>(raw, out var parsed);
+        Assert.True(ok);
+        Assert.Equal(expected, parsed);
+    }
+
+    [Theory]
+    [InlineData("dual_screen", DeskType.DualScreen)]
+    [InlineData("DualScreen", DeskType.DualScreen)]
+    [InlineData("quiet_booth", DeskType.QuietBooth)]
+    public void EnumQueryParser_ParsesSnakeCaseAndPascalCaseDeskTypes(string raw, DeskType expected)
+    {
+        var ok = EnumQueryParser.TryParseEnum<DeskType>(raw, out var parsed);
+        Assert.True(ok);
+        Assert.Equal(expected, parsed);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("invalid_enum_value")]
+    public void EnumQueryParser_ReturnsFalseForBlankOrInvalidValues(string? raw)
+    {
+        Assert.False(EnumQueryParser.TryParseEnum<SlotType>(raw, out _));
+    }
+
+    [Fact]
+    public void BookingDomainRules_ValidatesIsoDatesDeskPositionsAndRotations()
+    {
+        Assert.True(BookingDomainRules.TryParseIsoDate("2026-12-15", out var validDate));
+        Assert.Equal(new DateOnly(2026, 12, 15), validDate);
+        Assert.False(BookingDomainRules.TryParseIsoDate("2026-02-30", out _));
+        Assert.False(BookingDomainRules.TryParseIsoDate("not-a-date", out _));
+
+        Assert.True(BookingDomainRules.IsValidDeskPosition(new DeskPosition(0, 100)));
+        Assert.True(BookingDomainRules.IsValidDeskPosition(new DeskPosition(50.5, 25.25)));
+        Assert.False(BookingDomainRules.IsValidDeskPosition(null));
+        Assert.False(BookingDomainRules.IsValidDeskPosition(new DeskPosition(-0.1, 50)));
+        Assert.False(BookingDomainRules.IsValidDeskPosition(new DeskPosition(50, 100.1)));
+        Assert.False(BookingDomainRules.IsValidDeskPosition(new DeskPosition(double.NaN, 50)));
+
+        Assert.True(BookingDomainRules.IsValidDeskRotation(null));
+        Assert.True(BookingDomainRules.IsValidDeskRotation(0));
+        Assert.True(BookingDomainRules.IsValidDeskRotation(90));
+        Assert.True(BookingDomainRules.IsValidDeskRotation(180));
+        Assert.True(BookingDomainRules.IsValidDeskRotation(270));
+        Assert.False(BookingDomainRules.IsValidDeskRotation(45));
+        Assert.False(BookingDomainRules.IsValidDeskRotation(360));
     }
 }
