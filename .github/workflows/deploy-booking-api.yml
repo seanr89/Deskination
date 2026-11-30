@@ -2,8 +2,8 @@ name: Backend Deploy (Azure App Service)
 
 on:
   push:
-    branches:
-      - main
+    # branches:
+    #   - main
     paths:
       - 'src/services/booking-api/**'
       - '.github/workflows/deploy-booking-api.yml'
