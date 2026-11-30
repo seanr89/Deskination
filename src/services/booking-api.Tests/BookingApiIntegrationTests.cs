@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -16,6 +17,11 @@ public sealed class BookingApiIntegrationTests
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DictionaryKeyPolicy = JsonNamingPolicy.CamelCase
     };
+
+    private static string FutureUtcDate(int daysFromToday) =>
+        BookingDomainRules.GetTodayUtcDate()
+            .AddDays(daysFromToday)
+            .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     [Fact]
     public async Task GetHealth_ReturnsHealthyStatusAndSeededCounts()
@@ -181,7 +187,7 @@ public sealed class BookingApiIntegrationTests
             email: "priya.patel@acme-corp.internal",
             role: "employee");
 
-        const string testDate = "2026-11-12";
+        var testDate = FutureUtcDate(2);
         const string unreservedDeskId = "desk-ldn-401";
 
         // 1. Morning booking on unreserved desk by Sarah succeeds with Confirmed status
@@ -285,7 +291,7 @@ public sealed class BookingApiIntegrationTests
             "/api/bookings",
             new CreateBookingRequest(
                 DeskId: "desk-ldn-422",
-                Date: "2026-11-18",
+                Date: FutureUtcDate(3),
                 Slot: SlotType.FullDay,
                 ApprovalReason: "Need 5K2K display for demo"
             ),
@@ -321,7 +327,7 @@ public sealed class BookingApiIntegrationTests
             "/api/bookings",
             new CreateBookingRequest(
                 DeskId: "desk-ldn-403",
-                Date: "2026-11-19",
+                Date: FutureUtcDate(4),
                 Slot: SlotType.FullDay,
                 Notes: "Component library accessibility audit"
             ),
@@ -438,7 +444,7 @@ public sealed class BookingApiIntegrationTests
             email: "elena.rostova@acme-corp.internal",
             role: "admin");
 
-        const string testDate = "2026-12-01";
+        var testDate = FutureUtcDate(5);
 
         // 1. Create a pending approval request on desk-ldn-420 and reject it
         var pendingRes = await employeeClient.PostAsJsonAsync(
@@ -542,7 +548,7 @@ public sealed class BookingApiIntegrationTests
             email: "elena.rostova@acme-corp.internal",
             role: "admin");
 
-        const string testDate = "2026-12-03";
+        var testDate = FutureUtcDate(6);
 
         // 1. Create a pending_approval request (Morning on desk-ldn-420)
         var pendingCreate = await sarahClient.PostAsJsonAsync(
@@ -631,7 +637,7 @@ public sealed class BookingApiIntegrationTests
         // 4. Approve slot conflict check:
         //    Marcus submits a pending Morning request on desk-ldn-420 for 2026-12-04,
         //    and also books confirmed Morning on desk-ldn-401 for 2026-12-04 after cancelling/or via another user conflict
-        const string conflictDate = "2026-12-04";
+        var conflictDate = FutureUtcDate(7);
         var marcusPendingRes = await marcusClient.PostAsJsonAsync(
             "/api/bookings",
             new CreateBookingRequest(
@@ -835,10 +841,14 @@ public sealed class BookingApiIntegrationTests
             email: "elena.rostova@acme-corp.internal",
             role: "admin");
 
-        // 1. Create and reject a request on 2026-12-10
+        var day1 = FutureUtcDate(10);
+        var day2 = FutureUtcDate(11);
+        var day3 = FutureUtcDate(12);
+
+        // 1. Create and reject a request on day1
         var pendingRes = await employeeClient.PostAsJsonAsync(
             "/api/bookings",
-            new CreateBookingRequest("desk-ldn-420", "2026-12-10", SlotType.FullDay, ApprovalReason: "Range test"),
+            new CreateBookingRequest("desk-ldn-420", day1, SlotType.FullDay, ApprovalReason: "Range test"),
             JsonOptions);
         var pendingBooking = (await pendingRes.Content.ReadFromJsonAsync<BookingActionResponse>(JsonOptions))!.Booking!;
         await adminClient.PostAsJsonAsync(
@@ -846,24 +856,24 @@ public sealed class BookingApiIntegrationTests
             new RejectBookingRequest("Denied"),
             JsonOptions);
 
-        // 2. Book confirmed on 2026-12-11
+        // 2. Book confirmed on day2
         var confirmedRes = await employeeClient.PostAsJsonAsync(
             "/api/bookings",
-            new CreateBookingRequest("desk-ldn-401", "2026-12-11", SlotType.Morning),
+            new CreateBookingRequest("desk-ldn-401", day2, SlotType.Morning),
             JsonOptions);
         Assert.Equal(HttpStatusCode.Created, confirmedRes.StatusCode);
 
-        // 3. Query 3-day range 2026-12-10 .. 2026-12-12
+        // 3. Query 3-day range day1 .. day3
         var range = await employeeClient.GetFromJsonAsync<Dictionary<string, LocationOccupancyResponse>>(
-            "/api/locations/loc-london/occupancy/range?startDate=2026-12-10&endDate=2026-12-12",
+            $"/api/locations/loc-london/occupancy/range?startDate={day1}&endDate={day3}",
             JsonOptions);
 
         Assert.NotNull(range);
         Assert.Equal(3, range.Count);
-        Assert.Equal(0, range["2026-12-10"].Booked);
-        Assert.Equal(1, range["2026-12-11"].Booked);
-        Assert.Equal(0, range["2026-12-12"].Booked);
-        Assert.True(range["2026-12-11"].Total > 0);
+        Assert.Equal(0, range[day1].Booked);
+        Assert.Equal(1, range[day2].Booked);
+        Assert.Equal(0, range[day3].Booked);
+        Assert.True(range[day2].Total > 0);
 
         // 4. Invalid / inverted / excessive ranges return 400 BadRequest
         var badFormat = await employeeClient.GetAsync(
@@ -989,5 +999,261 @@ public sealed class BookingApiIntegrationTests
 
         var employeeCreateUser = await employeeClient.PostAsJsonAsync("/api/users", secondAdminReq, JsonOptions);
         Assert.Equal(HttpStatusCode.Forbidden, employeeCreateUser.StatusCode);
+    }
+
+    [Fact]
+    public async Task CreateBooking_ValidatesDateFormatPastDatesAndAdvanceBookingDaysLimit()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var client = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+
+        var invalidDateRes = await client.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest("desk-ldn-401", "not-a-date", SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidDateRes.StatusCode);
+        var invalidPayload = await invalidDateRes.Content.ReadFromJsonAsync<BookingActionResponse>(JsonOptions);
+        Assert.False(invalidPayload?.Success ?? true);
+
+        var pastDateRes = await client.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest("desk-ldn-401", "2020-01-01", SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, pastDateRes.StatusCode);
+
+        // London hub has AdvanceBookingDaysLimit = 30
+        var beyondLondonLimitRes = await client.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest("desk-ldn-401", FutureUtcDate(31), SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, beyondLondonLimitRes.StatusCode);
+
+        // Belfast hub has AdvanceBookingDaysLimit = 21
+        var beyondBelfastLimitRes = await client.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest("desk-bfs-201", FutureUtcDate(22), SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, beyondBelfastLimitRes.StatusCode);
+
+        // Booking exactly on AdvanceBookingDaysLimit boundary succeeds
+        var boundaryRes = await client.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest("desk-ldn-401", FutureUtcDate(30), SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, boundaryRes.StatusCode);
+    }
+
+    [Fact]
+    public async Task UpdateBooking_RejectsSlotChangeWhenUserHasOverlappingBookingOnAnotherDesk()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var client = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+
+        var testDate = FutureUtcDate(8);
+
+        var morningRes = await client.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest("desk-ldn-401", testDate, SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, morningRes.StatusCode);
+        var morningBooking = (await morningRes.Content.ReadFromJsonAsync<BookingActionResponse>(JsonOptions))!.Booking!;
+
+        var afternoonRes = await client.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest("desk-ldn-402", testDate, SlotType.Afternoon),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, afternoonRes.StatusCode);
+
+        // Upgrading desk-ldn-401 Morning -> FullDay overlaps caller's Afternoon booking on desk-ldn-402
+        var updateRes = await client.PutAsJsonAsync(
+            $"/api/bookings/{morningBooking.Id}",
+            new UpdateBookingRequest(Slot: SlotType.FullDay),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Conflict, updateRes.StatusCode);
+    }
+
+    [Fact]
+    public async Task QueryFilters_SupportSnakeCaseAndPascalCaseEnumsAndRejectInvalidValues()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var client = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+
+        var bookingsSnake = await client.GetFromJsonAsync<List<Booking>>(
+            "/api/bookings?locationId=loc-london&startDate=2026-10-25&endDate=2026-10-28&status=pending_approval&slot=full_day",
+            JsonOptions);
+        Assert.NotNull(bookingsSnake);
+        Assert.Contains(bookingsSnake, b => b.Id == "bkg-pending-1");
+
+        var desksSnake = await client.GetFromJsonAsync<List<Desk>>(
+            "/api/desks?locationId=loc-london&deskType=window_view&allocationType=requires_approval&status=active",
+            JsonOptions);
+        Assert.NotNull(desksSnake);
+        Assert.NotEmpty(desksSnake);
+        Assert.All(desksSnake, d =>
+        {
+            Assert.Equal(DeskType.WindowView, d.DeskType);
+            Assert.Equal(DeskAllocationType.RequiresApproval, d.AllocationType);
+            Assert.Equal(DeskStatus.Active, d.Status);
+        });
+
+        var dualScreenDesks = await client.GetFromJsonAsync<List<Desk>>(
+            "/api/desks?locationId=loc-london&deskType=dual_screen",
+            JsonOptions);
+        Assert.NotNull(dualScreenDesks);
+        Assert.NotEmpty(dualScreenDesks);
+        Assert.All(dualScreenDesks, d => Assert.Equal(DeskType.DualScreen, d.DeskType));
+
+        var usersSnake = await client.GetFromJsonAsync<List<User>>(
+            "/api/users?role=admin",
+            JsonOptions);
+        Assert.NotNull(usersSnake);
+        Assert.Contains(usersSnake, u => u.Email == "elena.rostova@acme-corp.internal");
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/bookings?status=not_valid")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/desks?deskType=not_valid")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/users?role=not_valid")).StatusCode);
+    }
+
+    [Fact]
+    public async Task UpdateUserDeskAndLocation_SynchronizeDenormalizedDisplayFields()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var sarahClient = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        var bookingDate = FutureUtcDate(9);
+        var createRes = await sarahClient.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest("desk-ldn-404", bookingDate, SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+        var createdBooking = (await createRes.Content.ReadFromJsonAsync<BookingActionResponse>(JsonOptions))!.Booking!;
+
+        // 1. Update Sarah's Name and Department via PUT /api/users/me
+        var userUpdateRes = await sarahClient.PutAsJsonAsync(
+            "/api/users/me",
+            new UpsertUserRequest(
+                Name: "Sarah Chen-Renamed",
+                Email: "sarah.chen@acme-corp.internal",
+                Department: "Core Infrastructure"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, userUpdateRes.StatusCode);
+
+        // 2. Rename Desk desk-ldn-404 via PUT /api/desks/{id}
+        var existingDesk = await adminClient.GetFromJsonAsync<Desk>("/api/desks/desk-ldn-404", JsonOptions);
+        Assert.NotNull(existingDesk);
+        var deskUpdateRes = await adminClient.PutAsJsonAsync(
+            "/api/desks/desk-ldn-404",
+            existingDesk with { Code = "LDN-404-NEW", Name = "Renamed Engineering Seat" },
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, deskUpdateRes.StatusCode);
+
+        // 3. Rename Location loc-london and Floor flr-ldn-4 via PUT /api/locations/{id}
+        var existingLoc = await adminClient.GetFromJsonAsync<Location>("/api/locations/loc-london", JsonOptions);
+        Assert.NotNull(existingLoc);
+        var renamedFloors = existingLoc.Floors
+            .Select(f => f.Id == "flr-ldn-4" ? f with { Name = "Floor 4 Renamed" } : f)
+            .ToList();
+        var locUpdateRes = await adminClient.PutAsJsonAsync(
+            "/api/locations/loc-london",
+            existingLoc with { Name = "London HQ Renamed", Floors = renamedFloors },
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, locUpdateRes.StatusCode);
+
+        // Verify denormalized fields propagated to Booking and Desk
+        var syncedBooking = await sarahClient.GetFromJsonAsync<Booking>($"/api/bookings/{createdBooking.Id}", JsonOptions);
+        Assert.NotNull(syncedBooking);
+        Assert.Equal("Sarah Chen-Renamed", syncedBooking.UserName);
+        Assert.Equal("Core Infrastructure", syncedBooking.UserDepartment);
+        Assert.Equal("LDN-404-NEW", syncedBooking.DeskCode);
+        Assert.Equal("Renamed Engineering Seat", syncedBooking.DeskName);
+        Assert.Equal("London HQ Renamed", syncedBooking.LocationName);
+        Assert.Equal("Floor 4 Renamed", syncedBooking.FloorName);
+
+        var syncedDesk = await sarahClient.GetFromJsonAsync<Desk>("/api/desks/desk-ldn-404", JsonOptions);
+        Assert.NotNull(syncedDesk);
+        Assert.Equal("Sarah Chen-Renamed", syncedDesk.DesignatedUserName);
+    }
+
+    [Fact]
+    public async Task DeskPositionEndpoints_ValidateCoordinatesAndRotationBounds()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        var invalidCreateCoords = await adminClient.PostAsJsonAsync(
+            "/api/desks",
+            new CreateDeskRequest(
+                Code: "BAD-1",
+                Name: "Invalid Coord Desk",
+                LocationId: "loc-london",
+                FloorId: "flr-ldn-4",
+                ZoneId: "zn-ldn-4-eng",
+                DeskType: DeskType.Standard,
+                AllocationType: DeskAllocationType.Unreserved,
+                DesignatedUserId: null,
+                DesignatedUserName: null,
+                DesignatedDepartment: null,
+                RequiresApproval: null,
+                Equipment: null,
+                Status: DeskStatus.Active,
+                Position: new DeskPosition(105, 50),
+                Rotation: 0),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCreateCoords.StatusCode);
+
+        var invalidCreateRotation = await adminClient.PostAsJsonAsync(
+            "/api/desks",
+            new CreateDeskRequest(
+                Code: "BAD-2",
+                Name: "Invalid Rotation Desk",
+                LocationId: "loc-london",
+                FloorId: "flr-ldn-4",
+                ZoneId: "zn-ldn-4-eng",
+                DeskType: DeskType.Standard,
+                AllocationType: DeskAllocationType.Unreserved,
+                DesignatedUserId: null,
+                DesignatedUserName: null,
+                DesignatedDepartment: null,
+                RequiresApproval: null,
+                Equipment: null,
+                Status: DeskStatus.Active,
+                Position: new DeskPosition(50, 50),
+                Rotation: 45),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCreateRotation.StatusCode);
+
+        var badPatchCoord = await adminClient.PatchAsJsonAsync(
+            "/api/desks/desk-ldn-401/position",
+            new UpdateDeskPositionRequest(new DeskPosition(-1, 50), 90),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, badPatchCoord.StatusCode);
+
+        var badPatchRotation = await adminClient.PatchAsJsonAsync(
+            "/api/desks/desk-ldn-401/position",
+            new UpdateDeskPositionRequest(new DeskPosition(50, 50), 360),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, badPatchRotation.StatusCode);
+
+        var badBatch = await adminClient.PatchAsJsonAsync(
+            "/api/desks/positions",
+            new BatchUpdateDeskPositionsRequest([
+                new DeskPositionUpdateItem("desk-ldn-401", new DeskPosition(20, 20), 90),
+                new DeskPositionUpdateItem("desk-ldn-402", new DeskPosition(101, 20), 90)
+            ]),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, badBatch.StatusCode);
     }
 }

@@ -18,8 +18,19 @@ public static class UsersEndpoints
             DeskinationDbContext db,
             string? search = null,
             string? department = null,
-            Role? role = null) =>
+            string? role = null) =>
         {
+            Role? parsedRole = null;
+            if (!string.IsNullOrWhiteSpace(role))
+            {
+                if (!EnumQueryParser.TryParseEnum<Role>(role, out var roleValue))
+                {
+                    return Results.BadRequest(new { message = $"Invalid role '{role}'." });
+                }
+
+                parsedRole = roleValue;
+            }
+
             IQueryable<User> query = db.Users.AsNoTracking();
 
             if (!string.IsNullOrWhiteSpace(department))
@@ -28,9 +39,9 @@ public static class UsersEndpoints
                 query = query.Where(u => u.Department.ToLower() == deptLower);
             }
 
-            if (role.HasValue)
+            if (parsedRole.HasValue)
             {
-                var targetRole = role.Value;
+                var targetRole = parsedRole.Value;
                 query = query.Where(u => u.Role == targetRole);
             }
 
@@ -113,18 +124,7 @@ public static class UsersEndpoints
                     : (existing?.AvatarColor ?? "bg-indigo-600")
             );
 
-            var tracked = await db.Users.FindAsync(upserted.Id);
-            if (tracked is not null)
-            {
-                db.Entry(tracked).State = EntityState.Detached;
-                db.Users.Update(upserted);
-            }
-            else
-            {
-                db.Users.Add(upserted);
-            }
-
-            await db.SaveChangesAsync();
+            await SaveUserWithDenormalizedSyncAsync(db, upserted);
             return Results.Ok(upserted);
         })
         .WithName("UpsertCurrentUserProfile")
@@ -178,18 +178,7 @@ public static class UsersEndpoints
                 AvatarColor: !string.IsNullOrWhiteSpace(request.AvatarColor) ? request.AvatarColor.Trim() : "bg-indigo-600"
             );
 
-            var tracked = await db.Users.FindAsync(created.Id);
-            if (tracked is not null)
-            {
-                db.Entry(tracked).State = EntityState.Detached;
-                db.Users.Update(created);
-            }
-            else
-            {
-                db.Users.Add(created);
-            }
-
-            await db.SaveChangesAsync();
+            await SaveUserWithDenormalizedSyncAsync(db, created);
             return Results.Created($"/api/users/{created.Id}", created);
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)
@@ -214,5 +203,47 @@ public static class UsersEndpoints
         .WithSummary("Computes and returns UserStats for a workspace user.");
 
         return app;
+    }
+
+    private static async Task SaveUserWithDenormalizedSyncAsync(DeskinationDbContext db, User user)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var tracked = await db.Users.FindAsync(user.Id);
+        if (tracked is not null)
+        {
+            var nameChanged = !string.Equals(tracked.Name, user.Name, StringComparison.Ordinal);
+            var emailChanged = !string.Equals(tracked.Email, user.Email, StringComparison.Ordinal);
+            var departmentChanged = !string.Equals(tracked.Department, user.Department, StringComparison.Ordinal);
+
+            db.Entry(tracked).State = EntityState.Detached;
+            db.Users.Update(user);
+            await db.SaveChangesAsync();
+
+            if (nameChanged || emailChanged || departmentChanged)
+            {
+                await db.Bookings
+                    .Where(b => b.UserId == user.Id)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(b => b.UserName, user.Name)
+                        .SetProperty(b => b.UserEmail, user.Email)
+                        .SetProperty(b => b.UserDepartment, user.Department));
+            }
+
+            if (nameChanged)
+            {
+                await db.Desks
+                    .Where(d => d.DesignatedUserId == user.Id)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(d => d.DesignatedUserName, user.Name));
+            }
+        }
+        else
+        {
+            db.Users.Add(user);
+            await db.SaveChangesAsync();
+        }
+
+        await tx.CommitAsync();
     }
 }

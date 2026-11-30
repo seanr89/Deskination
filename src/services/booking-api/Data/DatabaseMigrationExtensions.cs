@@ -9,8 +9,8 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace BookingApi.Data;
 
 /// <summary>
-/// Startup helpers for applying Entity Framework Core migrations on relational databases
-/// while keeping InMemory development/test execution working cleanly.
+/// Startup helpers for applying Entity Framework Core migrations on PostgreSQL
+/// and relational test databases.
 /// </summary>
 public static class DatabaseMigrationExtensions
 {

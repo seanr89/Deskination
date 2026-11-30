@@ -125,6 +125,8 @@ public static class LocationsEndpoints
 
         group.MapPut("/{id}", async (string id, Location updated, DeskinationDbContext db) =>
         {
+            await using var tx = await db.Database.BeginTransactionAsync();
+
             var existing = await db.Locations.FindAsync(id);
             if (existing is null)
             {
@@ -135,6 +137,31 @@ public static class LocationsEndpoints
             db.Entry(existing).State = EntityState.Detached;
             db.Locations.Update(normalized);
             await db.SaveChangesAsync();
+
+            if (!string.Equals(existing.Name, normalized.Name, StringComparison.Ordinal))
+            {
+                await db.Bookings
+                    .Where(b => b.LocationId == id)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(b => b.LocationName, normalized.Name));
+            }
+
+            var previousFloorNames = existing.Floors.ToDictionary(f => f.Id, f => f.Name, StringComparer.Ordinal);
+            foreach (var floor in normalized.Floors)
+            {
+                if (previousFloorNames.TryGetValue(floor.Id, out var prevName) &&
+                    !string.Equals(prevName, floor.Name, StringComparison.Ordinal))
+                {
+                    var floorId = floor.Id;
+                    var floorName = floor.Name;
+                    await db.Bookings
+                        .Where(b => b.LocationId == id && b.FloorId == floorId)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(b => b.FloorName, floorName));
+                }
+            }
+
+            await tx.CommitAsync();
 
             return Results.Ok(normalized);
         })

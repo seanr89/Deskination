@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using BookingApi.Auth;
 using BookingApi.Data;
@@ -23,10 +24,32 @@ public static class BookingsEndpoints
             string? date = null,
             string? startDate = null,
             string? endDate = null,
-            BookingStatus? status = null,
-            SlotType? slot = null,
+            string? status = null,
+            string? slot = null,
             string? search = null) =>
         {
+            BookingStatus? parsedStatus = null;
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                if (!EnumQueryParser.TryParseEnum<BookingStatus>(status, out var statusValue))
+                {
+                    return Results.BadRequest(new { message = $"Invalid booking status '{status}'." });
+                }
+
+                parsedStatus = statusValue;
+            }
+
+            SlotType? parsedSlot = null;
+            if (!string.IsNullOrWhiteSpace(slot))
+            {
+                if (!EnumQueryParser.TryParseEnum<SlotType>(slot, out var slotValue))
+                {
+                    return Results.BadRequest(new { message = $"Invalid booking slot '{slot}'." });
+                }
+
+                parsedSlot = slotValue;
+            }
+
             IQueryable<Booking> query = db.Bookings.AsNoTracking();
 
             if (!string.IsNullOrWhiteSpace(locationId))
@@ -71,15 +94,15 @@ public static class BookingsEndpoints
                 query = query.Where(b => string.Compare(b.Date, end) <= 0);
             }
 
-            if (status.HasValue)
+            if (parsedStatus.HasValue)
             {
-                var targetStatus = status.Value;
+                var targetStatus = parsedStatus.Value;
                 query = query.Where(b => b.Status == targetStatus);
             }
 
-            if (slot.HasValue)
+            if (parsedSlot.HasValue)
             {
-                var targetSlot = slot.Value;
+                var targetSlot = parsedSlot.Value;
                 query = query.Where(b => b.Slot == targetSlot);
             }
 
@@ -135,8 +158,38 @@ public static class BookingsEndpoints
                 ));
             }
 
+            // 2. Date Format, Past Date & Advance Booking Window Validation
+            if (!BookingDomainRules.TryParseIsoDate(request.Date, out var parsedDate))
+            {
+                return Results.BadRequest(new BookingActionResponse(
+                    Success: false,
+                    Message: "Booking date must be a valid YYYY-MM-DD date."
+                ));
+            }
+
+            var todayUtc = BookingDomainRules.GetTodayUtcDate();
+            if (parsedDate < todayUtc)
+            {
+                return Results.BadRequest(new BookingActionResponse(
+                    Success: false,
+                    Message: "Booking date cannot be in the past."
+                ));
+            }
+
+            var location = await db.Locations
+                .AsNoTracking()
+                .FirstOrDefaultAsync(l => l.Id == targetDesk.LocationId);
+            var advanceLimit = location?.AdvanceBookingDaysLimit > 0 ? location.AdvanceBookingDaysLimit : 30;
+            if (parsedDate > todayUtc.AddDays(advanceLimit))
+            {
+                return Results.BadRequest(new BookingActionResponse(
+                    Success: false,
+                    Message: $"Booking date cannot be more than {advanceLimit} days in advance for this location."
+                ));
+            }
+
             var caller = await principal.ResolveWorkspaceUserAsync(db);
-            var targetDate = request.Date.Trim();
+            var targetDate = parsedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
             var deskBookingsOnDate = await db.Bookings
                 .AsNoTracking()
@@ -196,9 +249,6 @@ public static class BookingsEndpoints
                 ));
             }
 
-            var location = await db.Locations
-                .AsNoTracking()
-                .FirstOrDefaultAsync(l => l.Id == targetDesk.LocationId);
             var floor = location?.Floors.FirstOrDefault(f => f.Id == targetDesk.FloorId);
 
             var initialStatus = isApprovalRequest && caller.Role != Role.Admin
@@ -289,6 +339,23 @@ public static class BookingsEndpoints
                 if (conflict)
                 {
                     return Results.Conflict(new { message = "Requested time slot conflicts with an existing booking on this desk." });
+                }
+
+                var otherUserBookings = await db.Bookings
+                    .AsNoTracking()
+                    .Where(b => b.UserId == existing.UserId && b.Date == existing.Date && b.Id != existing.Id)
+                    .ToListAsync();
+
+                var userConflict = otherUserBookings
+                    .Where(b => BookingDomainRules.IsActiveBooking(b.Status))
+                    .FirstOrDefault(b => BookingDomainRules.SlotsOverlap(b.Slot, targetSlot));
+
+                if (userConflict is not null)
+                {
+                    return Results.Conflict(new
+                    {
+                        message = $"You already have an active booking or pending request on this date ({userConflict.DeskCode})."
+                    });
                 }
             }
 
