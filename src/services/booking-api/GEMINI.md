@@ -26,7 +26,7 @@
    - `BookingDomainRules` centralizes `SlotsOverlap`, `IsActiveBooking`, `ComputeDeskAvailability`, and `ComputeUserStats`.
    - `DeskinationSeeder.EnsureSeededAsync` seeds empty tables on startup after migrations run; `ResetToDefaultsAsync` powers `POST /api/workspace/reset`.
 4. **Minimal API Endpoint Groups (`Endpoints/` + `Program.cs`)**:
-   - `Program.cs`: `UseForwardedHeaders()` (`X-Forwarded-For` / `X-Forwarded-Proto`), `GET /api/health` (unauthenticated status, provider, and entity counts), and CORS policy `"DeskUiClient"` resolved from `Cors:AllowedOrigins` (defaulting to `http://localhost:3000`, `http://localhost:5173`).
+   - `Program.cs`: `UseForwardedHeaders()` (`X-Forwarded-For` / `X-Forwarded-Proto`, restricted to loopback + configured `ForwardedHeaders:KnownProxies` / `KnownIPNetworks` outside `Development`), `UseRateLimiter()` (`BookingMutations`, `SearchQueries`, and global partitioned limits), `GET /api/health` (unauthenticated lightweight `CanConnectAsync` readiness probe), `GET /api/diagnostics` (`AdminOnly` status, provider, and entity counts), and CORS policy `"DeskUiClient"` resolved from `Cors:AllowedOrigins` (defaulting to `http://localhost:3000`, `http://localhost:5173`).
    - `AuthEndpoints.cs`: `/api/auth` (`/status`, `/me`, `/admin-check`).
    - `UsersEndpoints.cs`: `/api/users` (list, `/me` GET/PUT, `/{id}`, `/` POST, `/{id}/stats`).
    - `LocationsEndpoints.cs`: `/api/locations` (CRUD, `/{locationId}/floors/{floorId}/elements`, `/{id}/occupancy`, `/{id}/colleagues`).

@@ -58,6 +58,7 @@ public static class UsersEndpoints
             var users = await query.ToListAsync();
             return Results.Ok(users);
         })
+        .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetUsers")
         .WithSummary("Returns all workspace User records with optional search, department, and role filters.");
 

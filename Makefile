@@ -107,8 +107,8 @@ audit-api: ## Check booking-api NuGet dependencies for known vulnerabilities
 		exit 1; \
 	fi
 
-audit-ui: ## Check desk-ui production npm dependencies for critical vulnerabilities (and report high advisories)
-	cd $(UI_DIR) && ([ -d node_modules ] || npm ci) && npm audit --omit=dev --audit-level=critical
+audit-ui: ## Check desk-ui production npm dependencies for known vulnerabilities
+	cd $(UI_DIR) && ([ -d node_modules ] || npm ci) && npm audit --omit=dev
 
 clean: ## Remove .NET build outputs and frontend dist directory
 	dotnet clean $(API_PROJECT)

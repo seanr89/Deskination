@@ -32,7 +32,8 @@ All C# models and DTOs in `src/services/booking-api/Models/DeskBookingModels.cs`
 ## 3. Implemented Minimal API Endpoints
 
 - **Diagnostics (`Program.cs`)**:
-  - `GET /api/health` (unauthenticated): returns service health, environment, `firebaseProjectId`, `databaseProvider`, and seeded entity counts.
+  - `GET /api/health` (unauthenticated): lightweight `CanConnectAsync()` readiness check without entity counts or environment metadata.
+  - `GET /api/diagnostics` (`AdminOnly`): returns service health, environment, `firebaseProjectId`, `databaseProvider`, and seeded entity counts.
 - **Authentication (`Endpoints/AuthEndpoints.cs`, `/api/auth`)**:
   - `GET /api/auth/status` (unauthenticated): Firebase config & current caller claim summary.
   - `GET /api/auth/me` (`EmployeeOrAdmin`): returns `AuthenticatedUserResponse`.

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { downloadCalendarEvent } from '../calendarExport';
+import { downloadCalendarEvent, escapeIcsText } from '../calendarExport';
 import type { Booking, SlotType } from '../../types/deskBooking';
 
 function createBooking(overrides: Partial<Booking> = {}): Booking {
@@ -110,7 +110,7 @@ describe('calendarExport', () => {
       'DTEND:20261115T130000',
       'SUMMARY:Office Desk Booking: LDN-401 (London HQ)',
       'DESCRIPTION:Deskination Reservation\\nLocation: London HQ - Floor 4\\nDesk: Desk 401 - Focus Pod (LDN-401)\\nSlot: MORNING\\nReserved for: Sarah Chen (Platform Engineering)',
-      'LOCATION:London HQ, Floor 4',
+      'LOCATION:London HQ\\, Floor 4',
       'STATUS:CONFIRMED',
       'END:VEVENT',
       'END:VCALENDAR',
@@ -159,4 +159,58 @@ describe('calendarExport', () => {
       );
     }
   );
+
+  describe('escapeIcsText (RFC 5545 sanitization)', () => {
+    it('escapes backslashes, semicolons, commas, and normalizes CR/LF sequences', () => {
+      const raw = 'Wing A\\B; Suite 4, Pod 2\r\nATTENDEE:mailto:attacker@example.com\nLine2\rLine3';
+      expect(escapeIcsText(raw)).toBe(
+        'Wing A\\\\B\\; Suite 4\\, Pod 2\\nATTENDEE:mailto:attacker@example.com\\nLine2\\nLine3'
+      );
+    });
+
+    it('strips non-printable ASCII control characters', () => {
+      const raw = 'Focus\u0000Pod\u0007\u001B[31m\u007F';
+      expect(escapeIcsText(raw)).toBe('FocusPod[31m');
+    });
+  });
+
+  it('prevents CRLF property injection and escapes RFC 5545 characters across all booking fields', async () => {
+    const booking = createBooking({
+      id: 'bkg-101\r\nURL:https://evil.example',
+      deskCode: 'LDN-401;X=1\r\nATTENDEE:mailto:evil@example.com',
+      deskName: 'Pod\\Alpha, North; Wing\nBEGIN:VALARM',
+      locationName: 'London, HQ; Tower\\1\r\nSUMMARY:Spoofed',
+      floorName: 'Floor 4\r\nSTATUS:CANCELLED',
+      userName: 'Sarah; Chen, Jr.\r\nORGANIZER:mailto:spoof@example.com',
+      userDepartment: 'Platform\\Security; Ops, UK\nEND:VEVENT',
+      date: '2026-11-15',
+      slot: 'full_day',
+    });
+
+    downloadCalendarEvent(booking);
+
+    expect(capturedBlob).not.toBeNull();
+    const icsText = await capturedBlob!.text();
+    const lines = icsText.split('\r\n');
+
+    // Strictly 16 calendar lines — zero injected CRLF lines
+    expect(lines).toHaveLength(16);
+    expect(lines.some((line) => line.startsWith('ATTENDEE:'))).toBe(false);
+    expect(lines.some((line) => line.startsWith('BEGIN:VALARM'))).toBe(false);
+    expect(lines.some((line) => line.startsWith('ORGANIZER:'))).toBe(false);
+    expect(lines.some((line) => line.startsWith('URL:'))).toBe(false);
+    expect(lines.filter((line) => line.startsWith('STATUS:'))).toEqual(['STATUS:CONFIRMED']);
+
+    expect(lines).toContain('UID:booking-bkg-101URL:https://evil.example@deskination.internal');
+    expect(lines).toContain(
+      'SUMMARY:Office Desk Booking: LDN-401\\;X=1\\nATTENDEE:mailto:evil@example.com (London\\, HQ\\; Tower\\\\1\\nSUMMARY:Spoofed)'
+    );
+    expect(lines).toContain(
+      'LOCATION:London\\, HQ\\; Tower\\\\1\\nSUMMARY:Spoofed\\, Floor 4\\nSTATUS:CANCELLED'
+    );
+    expect(mockLink.setAttribute).toHaveBeenCalledWith(
+      'download',
+      'deskination-LDN-401_X_1__ATTENDEE_mailto_evil_example.com-2026-11-15.ics'
+    );
+  });
 });

@@ -187,7 +187,8 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
 
     private static bool RequiresAdminPolicy(string pattern, IReadOnlyList<string> methods)
     {
-        if (string.Equals(pattern, "/api/auth/admin-check", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(pattern, "/api/auth/admin-check", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(pattern, "/api/diagnostics", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

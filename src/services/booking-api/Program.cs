@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using BookingApi.Auth;
 using BookingApi.Data;
@@ -14,11 +15,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 });
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
-{
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
-});
+    ConfigureForwardedHeaders(options, builder.Configuration, builder.Environment));
 
 builder.Services.AddOpenApi();
 
@@ -34,6 +31,7 @@ builder.Services.AddCors(options =>
 
 builder.Services.AddDeskinationDatabase(builder.Configuration);
 builder.Services.AddFirebaseAuthentication(builder.Configuration);
+builder.Services.AddDeskinationRateLimiting(builder.Configuration);
 
 var app = builder.Build();
 
@@ -50,33 +48,58 @@ if (app.Environment.IsDevelopment())
 app.UseCors("DeskUiClient");
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapGet("/api/health", async (
+    DeskinationDbContext db,
+    CancellationToken cancellationToken) =>
+{
+    var canConnect = await db.Database.CanConnectAsync(cancellationToken);
+    var payload = new
+    {
+        status = canConnect ? "healthy" : "unhealthy",
+        service = "booking-api",
+        databaseConnected = canConnect,
+        timestampUtc = DateTimeOffset.UtcNow
+    };
+
+    return canConnect
+        ? Results.Ok(payload)
+        : Results.Json(payload, statusCode: StatusCodes.Status503ServiceUnavailable);
+})
+.WithName("GetHealth")
+.WithTags("Diagnostics");
+
+app.MapGet("/api/diagnostics", async (
     IConfiguration configuration,
     FirebaseAuthOptions firebaseOptions,
-    DeskinationDbContext db) =>
+    DeskinationDbContext db,
+    CancellationToken cancellationToken) =>
 {
     var connectionString = configuration.GetConnectionString("DefaultConnection");
+    var canConnect = await db.Database.CanConnectAsync(cancellationToken);
     var provider = db.Database.ProviderName ?? "Unknown";
     return Results.Ok(new
     {
-        status = "healthy",
+        status = canConnect ? "healthy" : "unhealthy",
         service = "booking-api",
         environment = app.Environment.EnvironmentName,
         firebaseProjectId = firebaseOptions.ProjectId,
         databaseConfigured = !string.IsNullOrWhiteSpace(connectionString),
+        databaseConnected = canConnect,
         databaseProvider = provider,
         counts = new
         {
-            users = await db.Users.CountAsync(),
-            locations = await db.Locations.CountAsync(),
-            desks = await db.Desks.CountAsync(),
-            bookings = await db.Bookings.CountAsync()
+            users = await db.Users.CountAsync(cancellationToken),
+            locations = await db.Locations.CountAsync(cancellationToken),
+            desks = await db.Desks.CountAsync(cancellationToken),
+            bookings = await db.Bookings.CountAsync(cancellationToken)
         },
         timestampUtc = DateTimeOffset.UtcNow
     });
 })
-.WithName("GetHealth")
+.RequireAuthorization(AuthPolicies.AdminOnly)
+.WithName("GetDiagnostics")
 .WithTags("Diagnostics");
 
 app.MapAuthEndpoints();
@@ -115,6 +138,80 @@ public partial class Program
             .ToArray();
 
         return origins.Length > 0 ? origins : DefaultCorsOrigins;
+    }
+
+    /// <summary>
+    /// Configures reverse-proxy <see cref="ForwardedHeadersOptions"/> trust boundaries.
+    /// Non-Development environments strictly trust loopback plus explicitly configured
+    /// <c>ForwardedHeaders:KnownProxies</c> and <c>ForwardedHeaders:KnownIPNetworks</c>
+    /// (or <c>ForwardedHeaders:KnownNetworks</c>).
+    /// </summary>
+    public static void ConfigureForwardedHeaders(
+        ForwardedHeadersOptions options,
+        IConfiguration configuration,
+        IHostEnvironment environment)
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+
+        var forwardLimit = configuration.GetValue<int?>("ForwardedHeaders:ForwardLimit");
+        options.ForwardLimit = forwardLimit is > 0 ? forwardLimit.Value : 1;
+
+        var configuredProxies = ResolveMultiValueSetting(configuration, "ForwardedHeaders:KnownProxies")
+            .Select(raw => IPAddress.TryParse(raw, out var ip) ? ip : null)
+            .Where(ip => ip is not null)
+            .Select(ip => ip!)
+            .Distinct()
+            .ToArray();
+
+        var configuredNetworks = ResolveMultiValueSetting(configuration, "ForwardedHeaders:KnownIPNetworks")
+            .Concat(ResolveMultiValueSetting(configuration, "ForwardedHeaders:KnownNetworks"))
+            .Select(raw => System.Net.IPNetwork.TryParse(raw, out var network) ? (System.Net.IPNetwork?)network : null)
+            .Where(network => network.HasValue)
+            .Select(network => network!.Value)
+            .Distinct()
+            .ToArray();
+
+        if (environment.IsDevelopment() && configuredProxies.Length == 0 && configuredNetworks.Length == 0)
+        {
+            options.KnownIPNetworks.Clear();
+            options.KnownProxies.Clear();
+            return;
+        }
+
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+
+        options.KnownProxies.Add(IPAddress.Loopback);
+        options.KnownProxies.Add(IPAddress.IPv6Loopback);
+
+        foreach (var proxy in configuredProxies)
+        {
+            if (!options.KnownProxies.Contains(proxy))
+            {
+                options.KnownProxies.Add(proxy);
+            }
+        }
+
+        foreach (var network in configuredNetworks)
+        {
+            if (!options.KnownIPNetworks.Contains(network))
+            {
+                options.KnownIPNetworks.Add(network);
+            }
+        }
+    }
+
+    private static IEnumerable<string> ResolveMultiValueSetting(IConfiguration configuration, string key)
+    {
+        var section = configuration.GetSection(key);
+        IEnumerable<string?> rawValues = !string.IsNullOrWhiteSpace(section.Value)
+            ? [section.Value]
+            : section.GetChildren().Select(c => c.Value);
+
+        return rawValues
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .SelectMany(v => v!.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Where(v => !string.IsNullOrWhiteSpace(v));
     }
 }
 

@@ -120,6 +120,7 @@ public static class BookingsEndpoints
             var bookings = await query.ToListAsync();
             return Results.Ok(bookings);
         })
+        .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetBookings")
         .WithSummary("Returns Booking[] records with optional query filters.");
 
@@ -301,6 +302,7 @@ public static class BookingsEndpoints
                 $"/api/bookings/{newBooking.Id}",
                 new BookingActionResponse(Success: true, Message: message, Booking: newBooking));
         })
+        .RequireRateLimiting(RateLimitPolicies.BookingMutations)
         .WithName("CreateBooking")
         .WithSummary("Creates an instant desk booking or an approval request inside a database transaction.");
 
@@ -372,6 +374,7 @@ public static class BookingsEndpoints
 
             return Results.Ok(updated);
         })
+        .RequireRateLimiting(RateLimitPolicies.BookingMutations)
         .WithName("UpdateBooking")
         .WithSummary("Updates an existing booking's slot or notes.");
 
@@ -383,6 +386,7 @@ public static class BookingsEndpoints
         {
             return await CancelBookingInternalAsync(id, reason, principal, db);
         })
+        .RequireRateLimiting(RateLimitPolicies.BookingMutations)
         .WithName("DeleteCancelBooking")
         .WithSummary("Cancels an active reservation or withdraws a pending request.");
 
@@ -396,6 +400,7 @@ public static class BookingsEndpoints
             var effectiveReason = request?.Reason ?? reason;
             return await CancelBookingInternalAsync(id, effectiveReason, principal, db);
         })
+        .RequireRateLimiting(RateLimitPolicies.BookingMutations)
         .WithName("CancelBooking")
         .WithSummary("Cancels an active reservation or withdraws a pending request.");
 
@@ -433,6 +438,7 @@ public static class BookingsEndpoints
 
             return Results.Ok(updated);
         })
+        .RequireRateLimiting(RateLimitPolicies.BookingMutations)
         .WithName("CheckInBooking")
         .WithSummary("Checks in to a confirmed booking.");
 
@@ -502,6 +508,7 @@ public static class BookingsEndpoints
             return Results.Ok(updated);
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)
+        .RequireRateLimiting(RateLimitPolicies.BookingMutations)
         .WithName("ApproveBookingRequest")
         .WithSummary("Manager approves a pending_approval reservation request.");
 
@@ -540,6 +547,7 @@ public static class BookingsEndpoints
             return Results.Ok(updated);
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)
+        .RequireRateLimiting(RateLimitPolicies.BookingMutations)
         .WithName("RejectBookingRequest")
         .WithSummary("Manager declines a pending_approval reservation request.");
 
