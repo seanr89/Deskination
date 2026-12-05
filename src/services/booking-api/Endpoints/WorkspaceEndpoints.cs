@@ -169,9 +169,9 @@ public static class WorkspaceEndpoints
         .WithName("GetWorkspaceAnalytics")
         .WithSummary("Computes batch desk availability, occupancy range, colleagues in office, and user stats in one request.");
 
-        group.MapPost("/reset", async (DeskinationDbContext db) =>
+        group.MapPost("/reset", async (DeskinationDbContext db, BootstrapOwnerOptions ownerOptions) =>
         {
-            var snapshot = await DeskinationSeeder.ResetToDefaultsAsync(db);
+            var snapshot = await DeskinationSeeder.ResetToDefaultsAsync(db, ownerOptions);
             return Results.Ok(snapshot);
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)

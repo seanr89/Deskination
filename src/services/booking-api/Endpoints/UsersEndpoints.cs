@@ -85,9 +85,12 @@ public static class UsersEndpoints
         .WithName("GetUsers")
         .WithSummary("Returns all workspace User records with optional search, department, and role filters.");
 
-        group.MapGet("/me", async (ClaimsPrincipal principal, DeskinationDbContext db) =>
+        group.MapGet("/me", async (
+            ClaimsPrincipal principal,
+            DeskinationDbContext db,
+            BootstrapOwnerOptions ownerOptions) =>
         {
-            var profile = await principal.ResolveWorkspaceUserAsync(db);
+            var profile = await principal.ResolveWorkspaceUserAsync(db, ownerOptions);
             return Results.Ok(profile);
         })
         .WithName("GetCurrentUserProfile")
@@ -96,14 +99,15 @@ public static class UsersEndpoints
         group.MapPut("/me", async (
             UpsertUserRequest request,
             ClaimsPrincipal principal,
-            DeskinationDbContext db) =>
+            DeskinationDbContext db,
+            BootstrapOwnerOptions ownerOptions) =>
         {
             var uid = (principal.GetFirebaseUid() ?? "unknown-uid").Trim();
             var principalEmail = principal.GetEmail()?.Trim();
             var callerEmail = (!string.IsNullOrWhiteSpace(principalEmail)
                 ? principalEmail
                 : $"{uid}@firebase.local").ToLowerInvariant();
-            var serverRole = principal.ResolveRole();
+            var serverRole = principal.ResolveRole(ownerOptions);
 
             var prefixedUid = $"usr-{uid}";
             var prefixedUidLower = prefixedUid.ToLowerInvariant();
@@ -136,9 +140,13 @@ public static class UsersEndpoints
                         u.Id == uidLower);
             }
 
-            var effectiveRole = serverRole == Role.Admin || existing?.Role == Role.Admin
-                ? Role.Admin
-                : Role.Employee;
+            var isBootstrapOwner =
+                string.Equals(callerEmail, ownerOptions.NormalizedEmail, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(existing?.Id, ownerOptions.NormalizedId, StringComparison.OrdinalIgnoreCase);
+
+            var effectiveRole = isBootstrapOwner
+                ? Role.Owner
+                : RoleExtensions.MaxRole(serverRole, existing?.Role ?? Role.Employee);
 
             var normalizedExistingEmail = existing?.Email.Trim().ToLowerInvariant();
 
@@ -176,7 +184,9 @@ public static class UsersEndpoints
 
         group.MapPost("/", async (
             CreateUserRequest request,
-            DeskinationDbContext db) =>
+            ClaimsPrincipal principal,
+            DeskinationDbContext db,
+            BootstrapOwnerOptions ownerOptions) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Email))
             {
@@ -191,6 +201,8 @@ public static class UsersEndpoints
                 ? request.Id.Trim()
                 : null;
             var requestedIdLower = requestedId?.ToLowerInvariant();
+
+            var caller = await principal.ResolveWorkspaceUserAsync(db, ownerOptions);
 
             await using var tx = await db.Database.BeginTransactionAsync();
 
@@ -208,15 +220,32 @@ public static class UsersEndpoints
                         u.Email == emailLower ||
                         u.Email == trimmedEmail);
 
+            var isBootstrapOwnerTarget =
+                string.Equals(emailLower, ownerOptions.NormalizedEmail, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(existing?.Id, ownerOptions.NormalizedId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(requestedId, ownerOptions.NormalizedId, StringComparison.OrdinalIgnoreCase);
+
+            if ((requestedRole == Role.Owner || existing?.Role == Role.Owner || isBootstrapOwnerTarget) &&
+                caller.Role != Role.Owner)
+            {
+                return Results.Json(
+                    new { message = "Only a Platform Owner can assign or modify Owner-level accounts." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
             var userId = existing?.Id
                 ?? requestedId
                 ?? $"usr-custom-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
+
+            var effectiveRole = isBootstrapOwnerTarget
+                ? Role.Owner
+                : RoleExtensions.MaxRole(existing?.Role ?? Role.Employee, requestedRole);
 
             var created = new User(
                 Id: userId,
                 Name: request.Name.Trim(),
                 Email: emailLower,
-                Role: existing?.Role == Role.Admin ? Role.Admin : requestedRole,
+                Role: effectiveRole,
                 Department: !string.IsNullOrWhiteSpace(request.Department) ? request.Department.Trim() : "General Operations",
                 JobTitle: !string.IsNullOrWhiteSpace(request.JobTitle) ? request.JobTitle.Trim() : "Team Member",
                 AvatarColor: !string.IsNullOrWhiteSpace(request.AvatarColor) ? request.AvatarColor.Trim() : "bg-indigo-600"

@@ -13,6 +13,7 @@ public static class AuthPolicies
 {
     public const string EmployeeOrAdmin = "EmployeeOrAdmin";
     public const string AdminOnly = "AdminOnly";
+    public const string OwnerOnly = "OwnerOnly";
 }
 
 public sealed class FirebaseAuthOptions
@@ -23,6 +24,53 @@ public sealed class FirebaseAuthOptions
     public string ProjectId { get; init; } = DefaultProjectId;
     public string Authority => $"https://securetoken.google.com/{ProjectId}";
     public string Audience => ProjectId;
+}
+
+public sealed class BootstrapOwnerOptions
+{
+    public const string SectionName = "BootstrapOwner";
+    public const string DefaultEmail = "seanrafferty89@gmail.com";
+    public const string DefaultId = "usr-owner-sean";
+    public const string DefaultName = "Sean Rafferty";
+    public const string DefaultDepartment = "Platform & Executive Leadership";
+    public const string DefaultJobTitle = "Platform Owner";
+    public const string DefaultAvatarColor = "bg-slate-900";
+
+    public string Email { get; init; } = DefaultEmail;
+    public string Id { get; init; } = DefaultId;
+    public string Name { get; init; } = DefaultName;
+    public string Department { get; init; } = DefaultDepartment;
+    public string JobTitle { get; init; } = DefaultJobTitle;
+    public string AvatarColor { get; init; } = DefaultAvatarColor;
+
+    public string NormalizedEmail => Email.Trim().ToLowerInvariant();
+    public string NormalizedId => Id.Trim();
+
+    public static BootstrapOwnerOptions FromConfiguration(IConfiguration configuration)
+    {
+        var section = configuration.GetSection(SectionName);
+        return new BootstrapOwnerOptions
+        {
+            Email = !string.IsNullOrWhiteSpace(section["Email"])
+                ? section["Email"]!.Trim().ToLowerInvariant()
+                : DefaultEmail,
+            Id = !string.IsNullOrWhiteSpace(section["Id"])
+                ? section["Id"]!.Trim()
+                : DefaultId,
+            Name = !string.IsNullOrWhiteSpace(section["Name"])
+                ? section["Name"]!.Trim()
+                : DefaultName,
+            Department = !string.IsNullOrWhiteSpace(section["Department"])
+                ? section["Department"]!.Trim()
+                : DefaultDepartment,
+            JobTitle = !string.IsNullOrWhiteSpace(section["JobTitle"])
+                ? section["JobTitle"]!.Trim()
+                : DefaultJobTitle,
+            AvatarColor = !string.IsNullOrWhiteSpace(section["AvatarColor"])
+                ? section["AvatarColor"]!.Trim()
+                : DefaultAvatarColor
+        };
+    }
 }
 
 public sealed record AuthenticatedUserResponse(
@@ -47,6 +95,9 @@ public static class FirebaseAuthExtensions
         var options = new FirebaseAuthOptions { ProjectId = firebaseProjectId };
         services.AddSingleton(options);
 
+        var ownerOptions = BootstrapOwnerOptions.FromConfiguration(configuration);
+        services.AddSingleton(ownerOptions);
+
         services
             .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(jwtOptions =>
@@ -65,13 +116,17 @@ public static class FirebaseAuthExtensions
             });
 
         services.AddScoped<IAuthorizationHandler, AdminRoleAuthorizationHandler>();
+        services.AddScoped<IAuthorizationHandler, OwnerRoleAuthorizationHandler>();
 
         services.AddAuthorizationBuilder()
             .AddPolicy(AuthPolicies.EmployeeOrAdmin, policy =>
                 policy.RequireAuthenticatedUser())
             .AddPolicy(AuthPolicies.AdminOnly, policy =>
                 policy.RequireAuthenticatedUser()
-                      .AddRequirements(new AdminRoleRequirement()));
+                      .AddRequirements(new AdminRoleRequirement()))
+            .AddPolicy(AuthPolicies.OwnerOnly, policy =>
+                policy.RequireAuthenticatedUser()
+                      .AddRequirements(new OwnerRoleRequirement()));
 
         return services;
     }
@@ -105,8 +160,37 @@ public static class FirebaseAuthExtensions
         return "FlexDesk Employee";
     }
 
-    public static bool IsAdminUser(this ClaimsPrincipal principal)
+    public static bool IsOwnerUser(
+        this ClaimsPrincipal principal,
+        BootstrapOwnerOptions? ownerOptions = null)
     {
+        if (principal.HasClaim("role", "owner") ||
+            principal.HasClaim(ClaimTypes.Role, "owner") ||
+            principal.HasClaim("owner", "true"))
+        {
+            return true;
+        }
+
+        var email = principal.GetEmail()?.Trim();
+        var configuredOwnerEmail = ownerOptions?.NormalizedEmail ?? BootstrapOwnerOptions.DefaultEmail;
+        if (!string.IsNullOrWhiteSpace(email) &&
+            email.Equals(configuredOwnerEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool IsAdminUser(
+        this ClaimsPrincipal principal,
+        BootstrapOwnerOptions? ownerOptions = null)
+    {
+        if (principal.IsOwnerUser(ownerOptions))
+        {
+            return true;
+        }
+
         if (principal.HasClaim("role", "admin") ||
             principal.HasClaim(ClaimTypes.Role, "admin") ||
             principal.HasClaim("admin", "true"))
@@ -124,16 +208,26 @@ public static class FirebaseAuthExtensions
         return false;
     }
 
-    public static Role ResolveRole(this ClaimsPrincipal principal) =>
-        principal.IsAdminUser() ? Role.Admin : Role.Employee;
+    public static Role ResolveRole(
+        this ClaimsPrincipal principal,
+        BootstrapOwnerOptions? ownerOptions = null)
+    {
+        if (principal.IsOwnerUser(ownerOptions))
+        {
+            return Role.Owner;
+        }
+
+        return principal.IsAdminUser(ownerOptions) ? Role.Admin : Role.Employee;
+    }
 
     public static AuthenticatedUserResponse ToAuthenticatedUserResponse(
         this ClaimsPrincipal principal,
-        IEnumerable<User>? workspaceUsers = null)
+        IEnumerable<User>? workspaceUsers = null,
+        BootstrapOwnerOptions? ownerOptions = null)
     {
         var uid = principal.GetFirebaseUid() ?? "unknown-uid";
         var email = principal.GetEmail();
-        var role = principal.ResolveRole();
+        var role = principal.ResolveRole(ownerOptions);
         var candidates = workspaceUsers ?? DeskinationSeeder.InitialUsers;
 
         var matchedUser = !string.IsNullOrWhiteSpace(email)
@@ -143,9 +237,7 @@ public static class FirebaseAuthExtensions
                 u.Id.Equals($"usr-{uid}", StringComparison.OrdinalIgnoreCase) ||
                 u.Id.Equals(uid, StringComparison.OrdinalIgnoreCase));
 
-        var effectiveRole = role == Role.Admin || matchedUser?.Role == Role.Admin
-            ? Role.Admin
-            : Role.Employee;
+        var effectiveRole = RoleExtensions.MaxRole(role, matchedUser?.Role ?? Role.Employee);
 
         var profile = matchedUser is not null
             ? matchedUser with { Role = effectiveRole }
@@ -154,9 +246,24 @@ public static class FirebaseAuthExtensions
                 Name: principal.GetDisplayName(),
                 Email: (email ?? $"{uid}@firebase.local").Trim().ToLowerInvariant(),
                 Role: effectiveRole,
-                Department: effectiveRole == Role.Admin ? "Workplace Operations" : "General Operations",
-                JobTitle: effectiveRole == Role.Admin ? "Office Administrator" : "Team Member",
-                AvatarColor: effectiveRole == Role.Admin ? "bg-blue-700" : "bg-indigo-600"
+                Department: effectiveRole switch
+                {
+                    Role.Owner => ownerOptions?.Department ?? BootstrapOwnerOptions.DefaultDepartment,
+                    Role.Admin => "Workplace Operations",
+                    _ => "General Operations"
+                },
+                JobTitle: effectiveRole switch
+                {
+                    Role.Owner => ownerOptions?.JobTitle ?? BootstrapOwnerOptions.DefaultJobTitle,
+                    Role.Admin => "Office Administrator",
+                    _ => "Team Member"
+                },
+                AvatarColor: effectiveRole switch
+                {
+                    Role.Owner => ownerOptions?.AvatarColor ?? BootstrapOwnerOptions.DefaultAvatarColor,
+                    Role.Admin => "bg-blue-700",
+                    _ => "bg-indigo-600"
+                }
             );
 
         return new AuthenticatedUserResponse(
@@ -170,7 +277,8 @@ public static class FirebaseAuthExtensions
 
     public static async Task<AuthenticatedUserResponse> ResolveAuthenticatedUserAsync(
         this ClaimsPrincipal principal,
-        DeskinationDbContext db)
+        DeskinationDbContext db,
+        BootstrapOwnerOptions? ownerOptions = null)
     {
         var uid = (principal.GetFirebaseUid() ?? "unknown-uid").Trim();
         var prefixedUid = $"usr-{uid}";
@@ -203,14 +311,17 @@ public static class FirebaseAuthExtensions
                     u.Id == normalizedUidLower);
         }
 
-        return principal.ToAuthenticatedUserResponse(matchedUser is not null ? [matchedUser] : []);
+        return principal.ToAuthenticatedUserResponse(
+            matchedUser is not null ? [matchedUser] : [],
+            ownerOptions);
     }
 
     public static async Task<User> ResolveWorkspaceUserAsync(
         this ClaimsPrincipal principal,
-        DeskinationDbContext db)
+        DeskinationDbContext db,
+        BootstrapOwnerOptions? ownerOptions = null)
     {
-        var resolved = await principal.ResolveAuthenticatedUserAsync(db);
+        var resolved = await principal.ResolveAuthenticatedUserAsync(db, ownerOptions);
         return resolved.Profile;
     }
 }
@@ -229,7 +340,8 @@ public sealed class AdminRoleAuthorizationHandler(IServiceProvider serviceProvid
             return;
         }
 
-        if (context.User.IsAdminUser())
+        var ownerOptions = serviceProvider.GetService<BootstrapOwnerOptions>();
+        if (context.User.IsAdminUser(ownerOptions))
         {
             context.Succeed(requirement);
             return;
@@ -238,8 +350,8 @@ public sealed class AdminRoleAuthorizationHandler(IServiceProvider serviceProvid
         var db = serviceProvider.GetService<DeskinationDbContext>();
         if (db is not null)
         {
-            var resolved = await context.User.ResolveAuthenticatedUserAsync(db);
-            if (resolved.Role == Role.Admin)
+            var resolved = await context.User.ResolveAuthenticatedUserAsync(db, ownerOptions);
+            if (resolved.Role.HasAdminPrivileges())
             {
                 context.Succeed(requirement);
             }
@@ -247,3 +359,35 @@ public sealed class AdminRoleAuthorizationHandler(IServiceProvider serviceProvid
     }
 }
 
+public sealed class OwnerRoleRequirement : IAuthorizationRequirement;
+
+public sealed class OwnerRoleAuthorizationHandler(IServiceProvider serviceProvider)
+    : AuthorizationHandler<OwnerRoleRequirement>
+{
+    protected override async Task HandleRequirementAsync(
+        AuthorizationHandlerContext context,
+        OwnerRoleRequirement requirement)
+    {
+        if (context.User.Identity?.IsAuthenticated != true)
+        {
+            return;
+        }
+
+        var ownerOptions = serviceProvider.GetService<BootstrapOwnerOptions>();
+        if (context.User.IsOwnerUser(ownerOptions))
+        {
+            context.Succeed(requirement);
+            return;
+        }
+
+        var db = serviceProvider.GetService<DeskinationDbContext>();
+        if (db is not null)
+        {
+            var resolved = await context.User.ResolveAuthenticatedUserAsync(db, ownerOptions);
+            if (resolved.Role == Role.Owner)
+            {
+                context.Succeed(requirement);
+            }
+        }
+    }
+}

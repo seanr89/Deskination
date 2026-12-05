@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Desk, Floor, SlotType, Booking } from '../types/deskBooking';
 import { useDeskBooking } from '../context/DeskBookingContext';
+import { hasAdminAccess } from '../utils/roleUtils';
 import { Monitor, Laptop, Sun, VolumeX, ShieldAlert, Check, User, Info, Lock, Shield, Clock } from 'lucide-react';
 
 interface InteractiveFloorPlanProps {
@@ -47,8 +48,8 @@ export const InteractiveFloorPlan: React.FC<InteractiveFloorPlanProps> = ({
       desk.designatedUserId === currentUser.id ||
       (Boolean(desk.designatedDepartment) && desk.designatedDepartment === currentUser.department)
     );
-    const isDesignatedToOther = isDesignated && !isDesignatedToMe && currentUser.role !== 'admin';
-    const requiresApproval = (desk.allocationType === 'requires_approval' || desk.requiresApproval) && currentUser.role !== 'admin';
+    const isDesignatedToOther = isDesignated && !isDesignatedToMe && !hasAdminAccess(currentUser.role);
+    const requiresApproval = (desk.allocationType === 'requires_approval' || desk.requiresApproval) && !hasAdminAccess(currentUser.role);
 
     let state: 'available' | 'booked_by_you' | 'pending_you' | 'booked_by_other' | 'pending_other' | 'partial' | 'maintenance' = 'available';
 

@@ -15,7 +15,9 @@ import {
   BookmarkCheck,
   Clock,
   Fingerprint,
+  Crown,
 } from 'lucide-react';
+import { hasAdminAccess, isOwnerRole } from '../utils/roleUtils';
 
 interface PermissionItem {
   label: string;
@@ -42,7 +44,8 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const { currentUser, locations, currentLocationId, getUserStats } = useDeskBooking();
   const { firebaseUser, signOut } = useAuth();
 
-  const isAdmin = currentUser.role === 'admin';
+  const isOwner = isOwnerRole(currentUser.role);
+  const isAdmin = hasAdminAccess(currentUser.role);
   const initials = getInitials(currentUser.name);
 
   let preferredLocationId = currentLocationId;
@@ -144,17 +147,25 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                 </h1>
                 <span
                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                    isAdmin
+                    isOwner
+                      ? 'bg-amber-50 text-amber-900 border-amber-200'
+                      : isAdmin
                       ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
                       : 'bg-slate-100 text-slate-800 border-slate-200'
                   }`}
                 >
-                  {isAdmin ? (
+                  {isOwner ? (
+                    <Crown className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                  ) : isAdmin ? (
                     <Shield className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
                   ) : (
                     <UserIcon className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
                   )}
-                  {isAdmin ? 'Office Operations Admin' : 'Workspace Employee'}
+                  {isOwner
+                    ? 'Platform Owner'
+                    : isAdmin
+                    ? 'Office Operations Admin'
+                    : 'Workspace Employee'}
                 </span>
               </div>
               <p className="text-sm text-slate-600">
@@ -362,7 +373,9 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
           </div>
 
           <p className="text-xs text-slate-600 leading-relaxed">
-            {isAdmin
+            {isOwner
+              ? 'Your account has Platform Owner access—the highest privilege tier—granting full organization-wide administration, role governance, and unrestricted desk booking capabilities.'
+              : isAdmin
               ? 'Your account has Office Operations Admin access, granting full workspace management privileges alongside standard employee desk booking capabilities.'
               : 'Your account has Workspace Employee access. You can book available desks, submit approval requests, and view office attendance.'}
           </p>

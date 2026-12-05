@@ -83,11 +83,15 @@ export const OfficeDirectory: React.FC = () => {
                 <div className="space-y-1 flex-1 min-w-0">
                   <div className="flex items-center justify-between">
                     <h4 className="text-sm font-semibold text-slate-900 truncate">{user.name}</h4>
-                    {user.role === 'admin' && (
+                    {user.role === 'owner' ? (
+                      <span className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-medium">
+                        Owner
+                      </span>
+                    ) : user.role === 'admin' ? (
                       <span className="text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded font-medium">
                         Admin
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <p className="text-xs text-slate-600 truncate">{user.jobTitle}</p>
                   <p className="text-[11px] text-slate-400 truncate">{user.department}</p>

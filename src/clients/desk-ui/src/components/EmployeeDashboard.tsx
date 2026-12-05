@@ -3,6 +3,7 @@ import { useDeskBooking } from '../context/DeskBookingContext';
 import { Booking, SlotType, Desk } from '../types/deskBooking';
 import { downloadCalendarEvent } from '../utils/calendarExport';
 import { getTodayIsoDate, formatIsoDate } from '../utils/dateUtils';
+import { hasAdminAccess } from '../utils/roleUtils';
 import { 
   Calendar, 
   Clock, 
@@ -135,8 +136,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ onNavigate
       if (favDesk) {
         const avail = getDeskAvailability(favDesk.id, targetDate);
         const isSlotAvail = slot === 'full_day' ? avail.full_day : slot === 'morning' ? avail.morning : avail.afternoon;
-        const canBook = (!avail.isDesignatedToOther || currentUser.role === 'admin') &&
-                        (!avail.requiresApproval || currentUser.role === 'admin' || favDesk.designatedUserId === currentUser.id);
+        const canBook = (!avail.isDesignatedToOther || hasAdminAccess(currentUser.role)) &&
+                        (!avail.requiresApproval || hasAdminAccess(currentUser.role) || favDesk.designatedUserId === currentUser.id);
         if (isSlotAvail && canBook) {
           return { desk: favDesk, reason: 'Your Favorite Station' };
         }
