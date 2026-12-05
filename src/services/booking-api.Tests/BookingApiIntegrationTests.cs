@@ -24,7 +24,7 @@ public sealed class BookingApiIntegrationTests
             .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     [Fact]
-    public async Task GetHealth_ReturnsHealthyStatusAndSeededCounts()
+    public async Task GetHealth_ReturnsLightweightReadinessWithoutLeakingMetadataOrCounts()
     {
         await using var factory = new TestWebApplicationFactory();
         using var client = factory.CreateClient();
@@ -35,7 +35,38 @@ public sealed class BookingApiIntegrationTests
         var payload = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("healthy", payload.GetProperty("status").GetString());
         Assert.Equal("booking-api", payload.GetProperty("service").GetString());
+        Assert.True(payload.GetProperty("databaseConnected").GetBoolean());
+
+        Assert.False(payload.TryGetProperty("counts", out _));
+        Assert.False(payload.TryGetProperty("firebaseProjectId", out _));
+        Assert.False(payload.TryGetProperty("environment", out _));
+        Assert.False(payload.TryGetProperty("databaseProvider", out _));
+        Assert.False(payload.TryGetProperty("databaseConfigured", out _));
+    }
+
+    [Fact]
+    public async Task GetDiagnostics_EnforcesAdminOnly_AndReturnsCountsAndMetadata()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var employeeClient = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        var forbiddenResponse = await employeeClient.GetAsync("/api/diagnostics");
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenResponse.StatusCode);
+
+        var adminResponse = await adminClient.GetAsync("/api/diagnostics");
+        Assert.Equal(HttpStatusCode.OK, adminResponse.StatusCode);
+
+        var payload = await adminResponse.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("healthy", payload.GetProperty("status").GetString());
+        Assert.Equal("booking-api", payload.GetProperty("service").GetString());
         Assert.Equal("officewho-53cec", payload.GetProperty("firebaseProjectId").GetString());
+        Assert.True(payload.GetProperty("databaseConnected").GetBoolean());
+        Assert.False(string.IsNullOrWhiteSpace(payload.GetProperty("databaseProvider").GetString()));
 
         var counts = payload.GetProperty("counts");
         Assert.Equal(DeskinationSeeder.InitialUsers.Count, counts.GetProperty("users").GetInt32());
@@ -45,6 +76,7 @@ public sealed class BookingApiIntegrationTests
     }
 
     [Theory]
+    [InlineData("/api/diagnostics")]
     [InlineData("/api/locations")]
     [InlineData("/api/desks")]
     [InlineData("/api/bookings")]
@@ -1255,5 +1287,117 @@ public sealed class BookingApiIntegrationTests
             ]),
             JsonOptions);
         Assert.Equal(HttpStatusCode.BadRequest, badBatch.StatusCode);
+    }
+
+    [Fact]
+    public async Task ForwardedHeaders_InProduction_IgnoresUntrustedProxyAndTrustsConfiguredProxy()
+    {
+        await using var baseFactory = new TestWebApplicationFactory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("ForwardedHeaders:KnownProxies", "10.0.0.10");
+            builder.UseSetting("ForwardedHeaders:KnownIPNetworks", "10.10.0.0/16");
+        });
+
+        var untrustedContext = await factory.Server.SendAsync(ctx =>
+        {
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.5");
+            ctx.Request.Method = "GET";
+            ctx.Request.Path = "/api/health";
+            ctx.Request.Scheme = "http";
+            ctx.Request.Headers["X-Forwarded-Proto"] = "https";
+            ctx.Request.Headers["X-Forwarded-For"] = "203.0.113.10";
+        });
+
+        Assert.Equal(200, untrustedContext.Response.StatusCode);
+        Assert.Equal("http", untrustedContext.Request.Scheme);
+        Assert.Equal(IPAddress.Parse("198.51.100.5"), untrustedContext.Connection.RemoteIpAddress);
+
+        var trustedProxyContext = await factory.Server.SendAsync(ctx =>
+        {
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse("10.0.0.10");
+            ctx.Request.Method = "GET";
+            ctx.Request.Path = "/api/health";
+            ctx.Request.Scheme = "http";
+            ctx.Request.Headers["X-Forwarded-Proto"] = "https";
+            ctx.Request.Headers["X-Forwarded-For"] = "203.0.113.10";
+        });
+
+        Assert.Equal(200, trustedProxyContext.Response.StatusCode);
+        Assert.Equal("https", trustedProxyContext.Request.Scheme);
+        Assert.Equal(IPAddress.Parse("203.0.113.10"), trustedProxyContext.Connection.RemoteIpAddress);
+
+        var trustedNetworkContext = await factory.Server.SendAsync(ctx =>
+        {
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse("10.10.1.25");
+            ctx.Request.Method = "GET";
+            ctx.Request.Path = "/api/health";
+            ctx.Request.Scheme = "http";
+            ctx.Request.Headers["X-Forwarded-Proto"] = "https";
+            ctx.Request.Headers["X-Forwarded-For"] = "203.0.113.42";
+        });
+
+        Assert.Equal(200, trustedNetworkContext.Response.StatusCode);
+        Assert.Equal("https", trustedNetworkContext.Request.Scheme);
+        Assert.Equal(IPAddress.Parse("203.0.113.42"), trustedNetworkContext.Connection.RemoteIpAddress);
+    }
+
+    [Fact]
+    public async Task RateLimiting_EnforcesLimitsOnBookingMutationsAndSearchRoutes()
+    {
+        await using var baseFactory = new TestWebApplicationFactory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("RateLimiting:SearchQueries:PermitLimit", "2");
+            builder.UseSetting("RateLimiting:SearchQueries:WindowSeconds", "60");
+            builder.UseSetting("RateLimiting:BookingMutations:PermitLimit", "2");
+            builder.UseSetting("RateLimiting:BookingMutations:WindowSeconds", "60");
+        });
+
+        using var sarahClient = TestWebApplicationFactory.CreateAuthenticatedClient(
+            factory,
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee",
+            uid: "uid-rate-sarah");
+
+        // 1. Search queries rate limit (limit = 2)
+        Assert.Equal(HttpStatusCode.OK, (await sarahClient.GetAsync("/api/desks?search=Focus")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await sarahClient.GetAsync("/api/desks?search=Focus")).StatusCode);
+
+        var throttledSearch = await sarahClient.GetAsync("/api/desks?search=Focus");
+        Assert.Equal(HttpStatusCode.TooManyRequests, throttledSearch.StatusCode);
+        Assert.True(throttledSearch.Headers.Contains("Retry-After"));
+        var searchBody = await throttledSearch.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains("Too many requests", searchBody.GetProperty("message").GetString(), StringComparison.OrdinalIgnoreCase);
+
+        // 2. Booking mutations rate limit (limit = 2, separate bucket from search)
+        var firstBooking = await sarahClient.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest(
+                DeskId: "desk-ldn-401",
+                Date: FutureUtcDate(7),
+                Slot: SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, firstBooking.StatusCode);
+
+        var secondBooking = await sarahClient.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest(
+                DeskId: "desk-ldn-402",
+                Date: FutureUtcDate(8),
+                Slot: SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, secondBooking.StatusCode);
+
+        var throttledMutation = await sarahClient.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest(
+                DeskId: "desk-ldn-403",
+                Date: FutureUtcDate(9),
+                Slot: SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.TooManyRequests, throttledMutation.StatusCode);
+        Assert.True(throttledMutation.Headers.Contains("Retry-After"));
     }
 }

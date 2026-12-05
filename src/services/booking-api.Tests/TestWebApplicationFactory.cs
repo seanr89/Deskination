@@ -68,9 +68,24 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
         string email,
         string role = "employee",
         string? uid = null,
-        string? displayName = null)
+        string? displayName = null) =>
+        CreateAuthenticatedClientCore(CreateClient(), email, role, uid, displayName);
+
+    public static HttpClient CreateAuthenticatedClient(
+        WebApplicationFactory<Program> factory,
+        string email,
+        string role = "employee",
+        string? uid = null,
+        string? displayName = null) =>
+        CreateAuthenticatedClientCore(factory.CreateClient(), email, role, uid, displayName);
+
+    private static HttpClient CreateAuthenticatedClientCore(
+        HttpClient client,
+        string email,
+        string role,
+        string? uid,
+        string? displayName)
     {
-        var client = CreateClient();
         client.DefaultRequestHeaders.Add(TestAuthHandler.EmailHeader, email);
         client.DefaultRequestHeaders.Add(TestAuthHandler.RoleHeader, role);
 

@@ -117,6 +117,7 @@ public static class DesksEndpoints
 
             return Results.Ok(desks);
         })
+        .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetDesks")
         .WithSummary("Returns Desk[] inventory with optional location, floor, zone, type, allocation, status, and search filters.");
 
@@ -171,6 +172,7 @@ public static class DesksEndpoints
 
             return Results.Ok(result);
         })
+        .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetDesksAvailability")
         .WithSummary("Computes SlotAvailability map keyed by desk ID for the requested date and optional location/floor.");
 

@@ -131,13 +131,8 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Audit production npm dependencies (critical gate)
-        run: npm audit --omit=dev --audit-level=critical
-
-      # Tracking transitive @grpc/grpc-js <=1.13.5 high advisory under Issue #41
-      - name: Audit production npm dependencies (high advisory check)
-        continue-on-error: true
-        run: npm audit --omit=dev --audit-level=high
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev
 
       - name: Type-check TypeScript
         run: npm run lint

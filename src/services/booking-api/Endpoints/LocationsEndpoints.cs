@@ -347,6 +347,7 @@ public static class LocationsEndpoints
 
             return Results.Ok(colleaguesBookings);
         })
+        .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetColleaguesInOffice")
         .WithSummary("Returns active bookings for colleagues in the office on the specified date.");
 
