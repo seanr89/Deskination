@@ -26,8 +26,19 @@ public static class BookingsEndpoints
             string? endDate = null,
             string? status = null,
             string? slot = null,
-            string? search = null) =>
+            string? search = null,
+            int? limit = null,
+            int? offset = null) =>
         {
+            if (limit.HasValue && limit.Value <= 0)
+            {
+                return Results.BadRequest(new { message = "limit must be a positive integer." });
+            }
+
+            if (offset.HasValue && offset.Value < 0)
+            {
+                return Results.BadRequest(new { message = "offset must be zero or a positive integer." });
+            }
             BookingStatus? parsedStatus = null;
             if (!string.IsNullOrWhiteSpace(status))
             {
@@ -85,13 +96,13 @@ public static class BookingsEndpoints
             if (!string.IsNullOrWhiteSpace(startDate))
             {
                 var start = startDate.Trim();
-                query = query.Where(b => string.Compare(b.Date, start) >= 0);
+                query = query.Where(b => b.Date.CompareTo(start) >= 0);
             }
 
             if (!string.IsNullOrWhiteSpace(endDate))
             {
                 var end = endDate.Trim();
-                query = query.Where(b => string.Compare(b.Date, end) <= 0);
+                query = query.Where(b => b.Date.CompareTo(end) <= 0);
             }
 
             if (parsedStatus.HasValue)
@@ -108,13 +119,46 @@ public static class BookingsEndpoints
 
             if (!string.IsNullOrWhiteSpace(search))
             {
-                var termLower = search.Trim().ToLowerInvariant();
-                query = query.Where(b =>
-                    b.UserName.ToLower().Contains(termLower) ||
-                    b.DeskCode.ToLower().Contains(termLower) ||
-                    b.UserDepartment.ToLower().Contains(termLower) ||
-                    b.LocationName.ToLower().Contains(termLower) ||
-                    (b.ApprovalReason != null && b.ApprovalReason.ToLower().Contains(termLower)));
+                var termTrimmed = search.Trim();
+                if (db.Database.IsNpgsql())
+                {
+                    var escaped = termTrimmed
+                        .Replace("\\", "\\\\", StringComparison.Ordinal)
+                        .Replace("%", "\\%", StringComparison.Ordinal)
+                        .Replace("_", "\\_", StringComparison.Ordinal);
+                    var pattern = $"%{escaped}%";
+                    query = query.Where(b =>
+                        EF.Functions.ILike(b.UserName, pattern, "\\") ||
+                        EF.Functions.ILike(b.DeskCode, pattern, "\\") ||
+                        EF.Functions.ILike(b.UserDepartment, pattern, "\\") ||
+                        EF.Functions.ILike(b.LocationName, pattern, "\\") ||
+                        (b.ApprovalReason != null && EF.Functions.ILike(b.ApprovalReason, pattern, "\\")));
+                }
+                else
+                {
+                    var termLower = termTrimmed.ToLowerInvariant();
+                    query = query.Where(b =>
+                        b.UserName.ToLower().Contains(termLower) ||
+                        b.DeskCode.ToLower().Contains(termLower) ||
+                        b.UserDepartment.ToLower().Contains(termLower) ||
+                        b.LocationName.ToLower().Contains(termLower) ||
+                        (b.ApprovalReason != null && b.ApprovalReason.ToLower().Contains(termLower)));
+                }
+            }
+
+            query = query
+                .OrderByDescending(b => b.Date)
+                .ThenByDescending(b => b.CreatedAt);
+
+            if (offset is > 0)
+            {
+                query = query.Skip(offset.Value);
+            }
+
+            if (limit.HasValue)
+            {
+                var effectiveLimit = Math.Min(limit.Value, 1000);
+                query = query.Take(effectiveLimit);
             }
 
             var bookings = await query.ToListAsync();
@@ -271,7 +315,7 @@ public static class BookingsEndpoints
                 FloorName: floor?.Name ?? "Level 1",
                 UserId: caller.Id,
                 UserName: caller.Name,
-                UserEmail: caller.Email,
+                UserEmail: caller.Email.Trim().ToLowerInvariant(),
                 UserDepartment: caller.Department,
                 Date: targetDate,
                 Slot: request.Slot,

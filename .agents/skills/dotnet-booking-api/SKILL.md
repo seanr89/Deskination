@@ -45,9 +45,10 @@ All C# models and DTOs in `src/services/booking-api/Models/DeskBookingModels.cs`
 - **Desks (`Endpoints/DesksEndpoints.cs`, `/api/desks`, `EmployeeOrAdmin`)**:
   - `GET /api/desks` (filters: `locationId`, `floorId`, `zoneId`, `deskType`, `allocationType`, `status`, `search`), `GET /api/desks/availability?date=YYYY-MM-DD&locationId=...&floorId=...`, `GET /api/desks/{id}`, `GET /api/desks/{id}/availability?date=YYYY-MM-DD`, `POST /api/desks` (`AdminOnly`), `PUT /api/desks/{id}` (`AdminOnly`), `PATCH /api/desks/{id}/allocation` (`AdminOnly`), `PATCH /api/desks/{id}/position` (`AdminOnly`), `PATCH /api/desks/positions` (`AdminOnly`, single-query batch transaction), `DELETE /api/desks/{id}` (`AdminOnly`).
 - **Bookings (`Endpoints/BookingsEndpoints.cs`, `/api/bookings`, `EmployeeOrAdmin`)**:
-  - `GET /api/bookings` (filters: `locationId`, `floorId`, `deskId`, `userId`, `date`, `startDate`, `endDate`, `status`, `slot`, `search`), `GET /api/bookings/{id}`, `POST /api/bookings` (transactional create/request returning `BookingActionResponse`), `PUT /api/bookings/{id}`, `DELETE /api/bookings/{id}`, `POST /api/bookings/{id}/cancel`, `POST /api/bookings/{id}/check-in`, `POST /api/bookings/{id}/approve` (`AdminOnly`), `POST /api/bookings/{id}/reject` (`AdminOnly`).
-- **Workspace (`Endpoints/WorkspaceEndpoints.cs`, `/api/workspace`, `AdminOnly`)**:
-  - `POST /api/workspace/reset`: resets tables to `DeskinationSeeder` defaults and returns `WorkspaceSnapshotResponse`.
+  - `GET /api/bookings` (filters: `locationId`, `floorId`, `deskId`, `userId`, `date`, `startDate`, `endDate`, `status`, `slot`, `search`, `limit`, `offset`), `GET /api/bookings/{id}`, `POST /api/bookings` (transactional create/request returning `BookingActionResponse`), `PUT /api/bookings/{id}`, `DELETE /api/bookings/{id}`, `POST /api/bookings/{id}/cancel`, `POST /api/bookings/{id}/check-in`, `POST /api/bookings/{id}/approve` (`AdminOnly`), `POST /api/bookings/{id}/reject` (`AdminOnly`).
+- **Workspace (`Endpoints/WorkspaceEndpoints.cs`, `/api/workspace`)**:
+  - `GET /api/workspace/analytics` (`EmployeeOrAdmin`): returns consolidated `WorkspaceAnalyticsResponse` (`availabilityByDate`, `occupancyByDate`, `colleaguesByDate`, `userStats`).
+  - `POST /api/workspace/reset` (`AdminOnly`): resets tables to `DeskinationSeeder` defaults and returns `WorkspaceSnapshotResponse`.
 
 ## 4. Integration Testing (`src/services/booking-api.Tests/`)
 

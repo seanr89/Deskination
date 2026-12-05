@@ -67,6 +67,7 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
         {
             b.HasKey(l => l.Id);
             b.Property(l => l.Floors)
+                .HasColumnType("jsonb")
                 .HasConversion(floorsConverter)
                 .Metadata.SetValueComparer(floorsComparer);
         });
@@ -91,6 +92,8 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
             b.HasKey(bk => bk.Id);
             b.HasIndex(bk => new { bk.DeskId, bk.Date });
             b.HasIndex(bk => new { bk.UserId, bk.Date });
+            b.HasIndex(bk => new { bk.LocationId, bk.Date });
+            b.HasIndex(bk => bk.Date);
             b.Property(bk => bk.Slot).HasConversion<string>();
             b.Property(bk => bk.Status).HasConversion<string>();
         });

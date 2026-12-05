@@ -81,9 +81,12 @@ function createMockFirebaseUser(overrides: Partial<FirebaseUser> = {}): Firebase
   } as unknown as FirebaseUser;
 }
 
-function createTokenResult(claims: Record<string, unknown> = {}): IdTokenResult {
+function createTokenResult(
+  claims: Record<string, unknown> = {},
+  token = 'mock-id-token'
+): IdTokenResult {
   return {
-    token: 'mock-id-token',
+    token,
     claims,
   } as unknown as IdTokenResult;
 }
@@ -590,7 +593,7 @@ describe('authService', () => {
       expect(await getCurrentIdToken()).toBeNull();
     });
 
-    it('subscribes and unsubscribes to auth and token changes', async () => {
+    it('subscribes, deduplicates identical initial (uid, token) callbacks, and emits on token rotation', async () => {
       const onUserChange = vi.fn();
 
       mockedGetFirebaseAuth.mockReturnValue(null);
@@ -603,19 +606,39 @@ describe('authService', () => {
       const unsubAuth = vi.fn();
       const unsubToken = vi.fn();
       let authCallback: ((user: FirebaseUser | null) => Promise<void>) | undefined;
+      let tokenCallback: ((user: FirebaseUser | null) => Promise<void>) | undefined;
       vi.mocked(onAuthStateChanged).mockImplementation((_auth, cb) => {
         authCallback = cb as (user: FirebaseUser | null) => Promise<void>;
         return unsubAuth;
       });
-      vi.mocked(onIdTokenChanged).mockReturnValue(unsubToken);
+      vi.mocked(onIdTokenChanged).mockImplementation((_auth, cb) => {
+        tokenCallback = cb as (user: FirebaseUser | null) => Promise<void>;
+        return unsubToken;
+      });
 
       const unsubscribe = subscribeToAuthChanges(onUserChange);
       const fbUser = createMockFirebaseUser();
-      const tokenResult = createTokenResult({ role: 'admin' });
-      vi.mocked(fbUser.getIdTokenResult).mockResolvedValue(tokenResult);
+      const initialToken = createTokenResult({ role: 'admin' }, 'jwt-token-v1');
+      vi.mocked(fbUser.getIdTokenResult).mockResolvedValue(initialToken);
 
+      // Simulate Firebase firing both onAuthStateChanged and onIdTokenChanged on initial boot
       await authCallback?.(fbUser);
-      expect(onUserChange).toHaveBeenCalledWith(fbUser, tokenResult);
+      await tokenCallback?.(fbUser);
+      expect(onUserChange).toHaveBeenCalledTimes(1);
+      expect(onUserChange).toHaveBeenCalledWith(fbUser, initialToken);
+
+      // Simulate silent JWT refresh producing a new token string
+      const rotatedToken = createTokenResult({ role: 'admin' }, 'jwt-token-v2');
+      vi.mocked(fbUser.getIdTokenResult).mockResolvedValue(rotatedToken);
+      await tokenCallback?.(fbUser);
+      expect(onUserChange).toHaveBeenCalledTimes(2);
+      expect(onUserChange).toHaveBeenLastCalledWith(fbUser, rotatedToken);
+
+      // Simulate sign-out firing across both listeners
+      await authCallback?.(null);
+      await tokenCallback?.(null);
+      expect(onUserChange).toHaveBeenCalledTimes(3);
+      expect(onUserChange).toHaveBeenLastCalledWith(null, null);
 
       unsubscribe();
       expect(unsubAuth).toHaveBeenCalledTimes(1);

@@ -36,6 +36,7 @@ import {
   checkInBookingApi,
   approveBookingRequestApi,
   rejectBookingRequestApi,
+  fetchWorkspaceAnalytics,
   resetWorkspaceApi,
 } from '../apiClient';
 import * as authService from '../authService';
@@ -643,6 +644,31 @@ describe('apiClient', () => {
           method: 'PUT',
           body: JSON.stringify(payload),
         })
+      );
+    });
+
+    it('fetchBookings serializes numeric limit and offset query parameters', async () => {
+      await fetchBookings({ startDate: '2026-08-01', limit: 500, offset: 0 });
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(/\/api\/bookings\?startDate=2026-08-01&limit=500&offset=0$/),
+        expect.any(Object)
+      );
+    });
+
+    it('fetchWorkspaceAnalytics calls GET /api/workspace/analytics with query parameters', async () => {
+      await fetchWorkspaceAnalytics({
+        locationId: 'loc-london',
+        selectedDate: '2026-11-15',
+        todayDate: '2026-11-15',
+        advanceDays: 30,
+        userId: 'usr-sarah',
+      });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /\/api\/workspace\/analytics\?locationId=loc-london&selectedDate=2026-11-15&todayDate=2026-11-15&advanceDays=30&userId=usr-sarah$/
+        ),
+        expect.any(Object)
       );
     });
   });

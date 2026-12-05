@@ -35,6 +35,13 @@ export interface WorkspaceSnapshotApiResponse {
   bookings: Booking[];
 }
 
+export interface WorkspaceAnalyticsApiResponse {
+  availabilityByDate: Record<string, Record<string, SlotAvailability>>;
+  occupancyByDate: Record<string, { total: number; booked: number; rate: number }>;
+  colleaguesByDate: Record<string, Booking[]>;
+  userStats?: UserStats | null;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly statusText: string;
@@ -62,12 +69,12 @@ const DEFAULT_API_BASE_URL =
   import.meta.env.VITE_BOOKING_API_URL?.trim() ||
   'http://localhost:8080';
 
-function buildQueryString(params?: Record<string, string | undefined>): string {
+function buildQueryString(params?: Record<string, string | number | undefined>): string {
   if (!params) return '';
   const searchParams = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== '') {
-      searchParams.set(key, value);
+      searchParams.set(key, String(value));
     }
   }
   const qs = searchParams.toString();
@@ -400,6 +407,8 @@ export function fetchBookings(params?: {
   status?: BookingStatus;
   slot?: SlotType;
   search?: string;
+  limit?: number;
+  offset?: number;
 }): Promise<Booking[]> {
   return apiRequest<Booking[]>(`/api/bookings${buildQueryString(params)}`);
 }
@@ -466,6 +475,18 @@ export function rejectBookingRequestApi(
 }
 
 // --- Workspace Endpoints (/api/workspace) ---
+
+export function fetchWorkspaceAnalytics(params?: {
+  locationId?: string;
+  selectedDate?: string;
+  todayDate?: string;
+  advanceDays?: number;
+  userId?: string;
+}): Promise<WorkspaceAnalyticsApiResponse> {
+  return apiRequest<WorkspaceAnalyticsApiResponse>(
+    `/api/workspace/analytics${buildQueryString(params)}`
+  );
+}
 
 export function resetWorkspaceApi(): Promise<WorkspaceSnapshotApiResponse> {
   return apiRequest<WorkspaceSnapshotApiResponse>('/api/workspace/reset', {

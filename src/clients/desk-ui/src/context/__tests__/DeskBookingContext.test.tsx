@@ -13,10 +13,8 @@ import {
   createBookingApi,
   approveBookingRequestApi,
   deleteDeskApi,
-  fetchDesksAvailability,
-  fetchLocationOccupancyRange,
-  fetchLocationColleagues,
-  fetchUserStats,
+  fetchBookings,
+  fetchWorkspaceAnalytics,
 } from '../../services/apiClient';
 import type { Booking, Desk, Location, User } from '../../types/deskBooking';
 
@@ -95,6 +93,12 @@ vi.mock('../../services/apiClient', async importOriginal => {
     checkInBookingApi: vi.fn(async () => null),
     approveBookingRequestApi: vi.fn(async () => null),
     rejectBookingRequestApi: vi.fn(async () => null),
+    fetchWorkspaceAnalytics: vi.fn(async () => ({
+      availabilityByDate: {},
+      occupancyByDate: {},
+      colleaguesByDate: {},
+      userStats: null,
+    })),
     resetWorkspaceApi: vi.fn(async () => null),
   };
 });
@@ -285,41 +289,54 @@ describe('DeskBookingContext', () => {
       });
 
       expect(snapshot).toBeNull();
-      expect(fetchDesksAvailability).not.toHaveBeenCalled();
+      expect(fetchWorkspaceAnalytics).not.toHaveBeenCalled();
     });
 
-    it('fetches batch desk availability, occupancy range, colleagues, and user stats from booking-api', async () => {
+    it('fetches batch desk availability, occupancy range, colleagues, and user stats in a single consolidated request', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-11-15T12:00:00'));
 
       vi.mocked(getCurrentIdToken).mockResolvedValueOnce('jwt-token');
-      vi.mocked(fetchDesksAvailability).mockResolvedValue({
-        'desk-1': {
-          morning: false,
-          afternoon: true,
-          full_day: false,
-          isDesignatedToOther: false,
-          requiresApproval: false,
-          bookedBy: {
-            morning: { userName: 'Jordan Lee', department: 'Product Design' },
+      vi.mocked(fetchWorkspaceAnalytics).mockResolvedValueOnce({
+        availabilityByDate: {
+          '2026-11-15': {
+            'desk-1': {
+              morning: false,
+              afternoon: true,
+              full_day: false,
+              isDesignatedToOther: false,
+              requiresApproval: false,
+              bookedBy: {
+                morning: { userName: 'Jordan Lee', department: 'Product Design' },
+              },
+            },
+          },
+          '2026-11-16': {
+            'desk-1': {
+              morning: true,
+              afternoon: true,
+              full_day: true,
+            },
           },
         },
-      });
-      vi.mocked(fetchLocationOccupancyRange).mockResolvedValue({
-        '2026-11-15': { total: 10, booked: 4, rate: 40 },
-        '2026-11-16': { total: 10, booked: 2, rate: 20 },
-      });
-      vi.mocked(fetchLocationColleagues).mockResolvedValue([makeBooking()]);
-      vi.mocked(fetchUserStats).mockResolvedValue({
-        totalBookings: 5,
-        upcomingCount: 2,
-        completedCount: 3,
-        cancelledCount: 0,
-        pendingApprovalsCount: 0,
-        cancellationRate: 0,
-        mostCommonDesk: { deskCode: 'LDN-401', deskName: 'Desk 401', count: 4 },
-        preferredSlot: 'full_day',
-        daysInOfficeThisMonth: 3,
+        occupancyByDate: {
+          '2026-11-15': { total: 10, booked: 4, rate: 40 },
+          '2026-11-16': { total: 10, booked: 2, rate: 20 },
+        },
+        colleaguesByDate: {
+          '2026-11-15': [makeBooking()],
+        },
+        userStats: {
+          totalBookings: 5,
+          upcomingCount: 2,
+          completedCount: 3,
+          cancelledCount: 0,
+          pendingApprovalsCount: 0,
+          cancellationRate: 0,
+          mostCommonDesk: { deskCode: 'LDN-401', deskName: 'Desk 401', count: 4 },
+          preferredSlot: 'full_day',
+          daysInOfficeThisMonth: 3,
+        },
       });
 
       const snapshot = await loadWorkspaceAnalyticsSnapshot({
@@ -330,15 +347,16 @@ describe('DeskBookingContext', () => {
       });
 
       expect(snapshot).not.toBeNull();
-      // selectedDate === todayIso ('2026-11-15'), so availability is queried for today & tomorrow (2 calls)
-      expect(fetchDesksAvailability).toHaveBeenCalledTimes(2);
-      expect(fetchLocationOccupancyRange).toHaveBeenCalledWith(
-        'loc-london',
-        '2026-11-15',
-        '2026-12-14'
-      );
-      expect(fetchUserStats).toHaveBeenCalledWith(employeeUser.id);
+      expect(fetchWorkspaceAnalytics).toHaveBeenCalledTimes(1);
+      expect(fetchWorkspaceAnalytics).toHaveBeenCalledWith({
+        locationId: 'loc-london',
+        selectedDate: '2026-11-15',
+        todayDate: '2026-11-15',
+        advanceDays: 30,
+        userId: employeeUser.id,
+      });
       expect(snapshot!.availabilityByKey['2026-11-15:desk-1'].morning).toBe(false);
+      expect(snapshot!.availabilityByKey['2026-11-16:desk-1'].full_day).toBe(true);
       expect(snapshot!.occupancyByKey['loc-london:2026-11-15']).toEqual({
         total: 10,
         booked: 4,
@@ -346,6 +364,37 @@ describe('DeskBookingContext', () => {
       });
       expect(snapshot!.colleaguesByKey['loc-london:2026-11-15']).toHaveLength(1);
       expect(snapshot!.userStatsByUserId[employeeUser.id].totalBookings).toBe(5);
+    });
+
+    it('bounds initial booking hydration to a 90-day lookback window and coalesces concurrent refreshes', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-11-15T12:00:00'));
+
+      let resolveBookings!: (value: Booking[]) => void;
+      vi.mocked(fetchBookings).mockImplementationOnce(
+        () =>
+          new Promise<Booking[]>(resolve => {
+            resolveBookings = resolve;
+          })
+      );
+
+      activeStateCells = [];
+      stateCursor = 0;
+      const ctx = renderProviderAndCapture({
+        initialCurrentUser: employeeUser,
+        initialLocations: [londonLocation],
+      });
+
+      const p1 = ctx.refreshWorkspace();
+      const p2 = ctx.refreshWorkspace();
+      expect(fetchBookings).toHaveBeenCalledTimes(1);
+      expect(fetchBookings).toHaveBeenCalledWith({
+        startDate: '2026-08-17',
+        limit: 500,
+      });
+
+      resolveBookings([makeBooking()]);
+      await Promise.all([p1, p2]);
     });
   });
 
