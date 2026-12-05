@@ -5,15 +5,9 @@ import {
   DEFAULT_USER_STATS,
   type LocationOccupancy,
 } from '../context/deskBookingTypes';
-import { formatIsoDate, getTodayIsoDate } from '../utils/dateUtils';
+import { getTodayIsoDate } from '../utils/dateUtils';
 import { getCurrentIdToken } from '../services/authService';
-import {
-  fetchDesksAvailability,
-  fetchLocationColleagues,
-  fetchLocationOccupancy,
-  fetchLocationOccupancyRange,
-  fetchUserStats,
-} from '../services/apiClient';
+import { fetchWorkspaceAnalytics } from '../services/apiClient';
 
 export interface WorkspaceAnalyticsParams {
   currentLocationId: string;
@@ -48,73 +42,48 @@ export async function loadWorkspaceAnalyticsSnapshot(params: {
   if (!token) return null;
 
   const { currentLocationId, advanceBookingDaysLimit, selectedDate, currentUserId } = params;
+  if (!currentLocationId && !currentUserId) {
+    return {
+      availabilityByKey: {},
+      occupancyByKey: {},
+      userStatsByUserId: {},
+      colleaguesByKey: {},
+    };
+  }
+
   const todayIso = getTodayIsoDate();
-  const todayDateObj = new Date(`${todayIso}T00:00:00`);
-  const tomorrowDateObj = new Date(todayDateObj);
-  tomorrowDateObj.setDate(todayDateObj.getDate() + 1);
-  const tomorrowIso = formatIsoDate(tomorrowDateObj);
-
-  const rangeEndObj = new Date(todayDateObj);
-  rangeEndObj.setDate(todayDateObj.getDate() + Math.max(0, (advanceBookingDaysLimit || 30) - 1));
-  const rangeEndIso = formatIsoDate(rangeEndObj);
-
-  const availabilityDates = Array.from(
-    new Set([selectedDate, todayIso, tomorrowIso].filter(Boolean))
-  );
-  const colleagueDates = Array.from(new Set([todayIso, selectedDate].filter(Boolean)));
+  const response = await fetchWorkspaceAnalytics({
+    locationId: currentLocationId || undefined,
+    selectedDate: selectedDate || undefined,
+    todayDate: todayIso,
+    advanceDays: Math.max(1, advanceBookingDaysLimit || 30),
+    userId: currentUserId || undefined,
+  });
 
   const availabilityByKey: Record<string, SlotAvailability> = {};
   const occupancyByKey: Record<string, LocationOccupancy> = {};
   const userStatsByUserId: Record<string, UserStats> = {};
   const colleaguesByKey: Record<string, Booking[]> = {};
 
-  const tasks: Promise<void>[] = [];
+  for (const [date, deskMap] of Object.entries(response.availabilityByDate ?? {})) {
+    for (const [deskId, availability] of Object.entries(deskMap)) {
+      availabilityByKey[buildAvailabilityCacheKey(deskId, date)] = availability;
+    }
+  }
 
   if (currentLocationId) {
-    for (const date of availabilityDates) {
-      tasks.push(
-        fetchDesksAvailability({ date, locationId: currentLocationId }).then(map => {
-          for (const [deskId, availability] of Object.entries(map)) {
-            availabilityByKey[buildAvailabilityCacheKey(deskId, date)] = availability;
-          }
-        })
-      );
+    for (const [date, occ] of Object.entries(response.occupancyByDate ?? {})) {
+      occupancyByKey[buildLocationDateCacheKey(currentLocationId, date)] = occ;
     }
 
-    tasks.push(
-      fetchLocationOccupancyRange(currentLocationId, todayIso, rangeEndIso).then(rangeMap => {
-        for (const [date, occ] of Object.entries(rangeMap)) {
-          occupancyByKey[buildLocationDateCacheKey(currentLocationId, date)] = occ;
-        }
-      })
-    );
-
-    if (selectedDate && (selectedDate < todayIso || selectedDate > rangeEndIso)) {
-      tasks.push(
-        fetchLocationOccupancy(currentLocationId, selectedDate).then(occ => {
-          occupancyByKey[buildLocationDateCacheKey(currentLocationId, selectedDate)] = occ;
-        })
-      );
-    }
-
-    for (const date of colleagueDates) {
-      tasks.push(
-        fetchLocationColleagues(currentLocationId, date).then(list => {
-          colleaguesByKey[buildLocationDateCacheKey(currentLocationId, date)] = list;
-        })
-      );
+    for (const [date, list] of Object.entries(response.colleaguesByDate ?? {})) {
+      colleaguesByKey[buildLocationDateCacheKey(currentLocationId, date)] = list;
     }
   }
 
-  if (currentUserId) {
-    tasks.push(
-      fetchUserStats(currentUserId).then(stats => {
-        userStatsByUserId[currentUserId] = stats;
-      })
-    );
+  if (currentUserId && response.userStats) {
+    userStatsByUserId[currentUserId] = response.userStats;
   }
-
-  await Promise.all(tasks);
 
   return {
     availabilityByKey,
@@ -143,26 +112,29 @@ export function useWorkspaceAnalytics({
     if (!currentLocationId && !currentUserId) return;
 
     let cancelled = false;
-
-    void loadWorkspaceAnalyticsSnapshot({
-      currentLocationId,
-      advanceBookingDaysLimit,
-      selectedDate,
-      currentUserId,
-    })
-      .then(snapshot => {
-        if (cancelled || !snapshot) return;
-        setAvailabilityByKey(prev => ({ ...prev, ...snapshot.availabilityByKey }));
-        setOccupancyByKey(prev => ({ ...prev, ...snapshot.occupancyByKey }));
-        setUserStatsByUserId(prev => ({ ...prev, ...snapshot.userStatsByUserId }));
-        setColleaguesByKey(prev => ({ ...prev, ...snapshot.colleaguesByKey }));
+    // Coalesce back-to-back state updates (e.g. initial hydration + user upsert) into one request
+    const timerId = setTimeout(() => {
+      void loadWorkspaceAnalyticsSnapshot({
+        currentLocationId,
+        advanceBookingDaysLimit,
+        selectedDate,
+        currentUserId,
       })
-      .catch(() => {
-        // Primary API/hydration errors are surfaced via useWorkspaceData.apiError
-      });
+        .then(snapshot => {
+          if (cancelled || !snapshot) return;
+          setAvailabilityByKey(prev => ({ ...prev, ...snapshot.availabilityByKey }));
+          setOccupancyByKey(prev => ({ ...prev, ...snapshot.occupancyByKey }));
+          setUserStatsByUserId(prev => ({ ...prev, ...snapshot.userStatsByUserId }));
+          setColleaguesByKey(prev => ({ ...prev, ...snapshot.colleaguesByKey }));
+        })
+        .catch(() => {
+          // Primary API/hydration errors are surfaced via useWorkspaceData.apiError
+        });
+    }, 0);
 
     return () => {
       cancelled = true;
+      clearTimeout(timerId);
     };
   }, [currentLocationId, advanceBookingDaysLimit, selectedDate, currentUserId, dataVersion]);
 

@@ -384,7 +384,8 @@ export async function getCurrentIdToken(forceRefresh = false): Promise<string | 
 }
 
 /**
- * Subscribes to Firebase authentication and ID token state changes.
+ * Subscribes to Firebase authentication and ID token state changes,
+ * deduplicating back-to-back emissions that carry an identical (uid, token) pair.
  */
 export function subscribeToAuthChanges(
   onUserChange: (user: FirebaseUser | null, tokenResult: IdTokenResult | null) => void
@@ -395,24 +396,38 @@ export function subscribeToAuthChanges(
     return () => {};
   }
 
+  let lastEmittedSignature: string | undefined;
+
+  const emitIfChanged = (user: FirebaseUser | null, tokenResult: IdTokenResult | null) => {
+    const signature = user ? `${user.uid}:${tokenResult?.token ?? ''}` : 'signed-out';
+    if (signature === lastEmittedSignature) {
+      return;
+    }
+    lastEmittedSignature = signature;
+    onUserChange(user, tokenResult);
+  };
+
   const unsubAuth = onAuthStateChanged(auth, async user => {
     if (!user) {
-      onUserChange(null, null);
+      emitIfChanged(null, null);
       return;
     }
     try {
       const tokenResult = await user.getIdTokenResult();
-      onUserChange(user, tokenResult);
+      emitIfChanged(user, tokenResult);
     } catch {
-      onUserChange(user, null);
+      emitIfChanged(user, null);
     }
   });
 
   const unsubToken = onIdTokenChanged(auth, async user => {
-    if (!user) return;
+    if (!user) {
+      emitIfChanged(null, null);
+      return;
+    }
     try {
       const tokenResult = await user.getIdTokenResult();
-      onUserChange(user, tokenResult);
+      emitIfChanged(user, tokenResult);
     } catch {
       // Ignore token refresh errors handled by auth listener
     }

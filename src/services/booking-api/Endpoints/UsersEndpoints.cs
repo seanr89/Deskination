@@ -31,12 +31,22 @@ public static class UsersEndpoints
                 parsedRole = roleValue;
             }
 
+            var isNpgsql = db.Database.IsNpgsql();
             IQueryable<User> query = db.Users.AsNoTracking();
 
             if (!string.IsNullOrWhiteSpace(department))
             {
-                var deptLower = department.Trim().ToLowerInvariant();
-                query = query.Where(u => u.Department.ToLower() == deptLower);
+                var deptTrimmed = department.Trim();
+                if (isNpgsql)
+                {
+                    var pattern = EscapeLikePattern(deptTrimmed);
+                    query = query.Where(u => EF.Functions.ILike(u.Department, pattern, "\\"));
+                }
+                else
+                {
+                    var deptLower = deptTrimmed.ToLowerInvariant();
+                    query = query.Where(u => u.Department.ToLower() == deptLower);
+                }
             }
 
             if (parsedRole.HasValue)
@@ -47,12 +57,25 @@ public static class UsersEndpoints
 
             if (!string.IsNullOrWhiteSpace(search))
             {
-                var termLower = search.Trim().ToLowerInvariant();
-                query = query.Where(u =>
-                    u.Name.ToLower().Contains(termLower) ||
-                    u.Email.ToLower().Contains(termLower) ||
-                    u.Department.ToLower().Contains(termLower) ||
-                    u.JobTitle.ToLower().Contains(termLower));
+                var termTrimmed = search.Trim();
+                if (isNpgsql)
+                {
+                    var pattern = $"%{EscapeLikePattern(termTrimmed)}%";
+                    query = query.Where(u =>
+                        EF.Functions.ILike(u.Name, pattern, "\\") ||
+                        EF.Functions.ILike(u.Email, pattern, "\\") ||
+                        EF.Functions.ILike(u.Department, pattern, "\\") ||
+                        EF.Functions.ILike(u.JobTitle, pattern, "\\"));
+                }
+                else
+                {
+                    var termLower = termTrimmed.ToLowerInvariant();
+                    query = query.Where(u =>
+                        u.Name.ToLower().Contains(termLower) ||
+                        u.Email.ToLower().Contains(termLower) ||
+                        u.Department.ToLower().Contains(termLower) ||
+                        u.JobTitle.ToLower().Contains(termLower));
+                }
             }
 
             var users = await query.ToListAsync();
@@ -75,15 +98,18 @@ public static class UsersEndpoints
             ClaimsPrincipal principal,
             DeskinationDbContext db) =>
         {
-            var uid = principal.GetFirebaseUid() ?? "unknown-uid";
+            var uid = (principal.GetFirebaseUid() ?? "unknown-uid").Trim();
             var principalEmail = principal.GetEmail()?.Trim();
-            var callerEmail = !string.IsNullOrWhiteSpace(principalEmail)
+            var callerEmail = (!string.IsNullOrWhiteSpace(principalEmail)
                 ? principalEmail
-                : $"{uid}@firebase.local";
+                : $"{uid}@firebase.local").ToLowerInvariant();
             var serverRole = principal.ResolveRole();
 
-            var prefixedUidLower = $"usr-{uid}".ToLowerInvariant();
+            var prefixedUid = $"usr-{uid}";
+            var prefixedUidLower = prefixedUid.ToLowerInvariant();
             var uidLower = uid.ToLowerInvariant();
+
+            await using var tx = await db.Database.BeginTransactionAsync();
 
             User? existing;
             if (!string.IsNullOrWhiteSpace(principalEmail))
@@ -92,27 +118,34 @@ public static class UsersEndpoints
                 existing = await db.Users
                     .AsNoTracking()
                     .FirstOrDefaultAsync(u =>
-                        u.Email.ToLower() == emailLower ||
-                        u.Id.ToLower() == prefixedUidLower ||
-                        u.Id.ToLower() == uidLower);
+                        u.Email == emailLower ||
+                        u.Email == principalEmail ||
+                        u.Id == prefixedUid ||
+                        u.Id == uid ||
+                        u.Id == prefixedUidLower ||
+                        u.Id == uidLower);
             }
             else
             {
                 existing = await db.Users
                     .AsNoTracking()
                     .FirstOrDefaultAsync(u =>
-                        u.Id.ToLower() == prefixedUidLower ||
-                        u.Id.ToLower() == uidLower);
+                        u.Id == prefixedUid ||
+                        u.Id == uid ||
+                        u.Id == prefixedUidLower ||
+                        u.Id == uidLower);
             }
 
             var effectiveRole = serverRole == Role.Admin || existing?.Role == Role.Admin
                 ? Role.Admin
                 : Role.Employee;
 
+            var normalizedExistingEmail = existing?.Email.Trim().ToLowerInvariant();
+
             var upserted = new User(
-                Id: existing?.Id ?? $"usr-{uid}",
+                Id: existing?.Id ?? prefixedUid,
                 Name: !string.IsNullOrWhiteSpace(request.Name) ? request.Name.Trim() : (existing?.Name ?? principal.GetDisplayName()),
-                Email: existing?.Email ?? callerEmail,
+                Email: !string.IsNullOrWhiteSpace(normalizedExistingEmail) ? normalizedExistingEmail : callerEmail,
                 Role: effectiveRole,
                 Department: !string.IsNullOrWhiteSpace(request.Department)
                     ? request.Department.Trim()
@@ -125,7 +158,9 @@ public static class UsersEndpoints
                     : (existing?.AvatarColor ?? "bg-indigo-600")
             );
 
-            await SaveUserWithDenormalizedSyncAsync(db, upserted);
+            await SaveUserWithDenormalizedSyncAsync(db, upserted, existing);
+            await tx.CommitAsync();
+
             return Results.Ok(upserted);
         })
         .WithName("UpsertCurrentUserProfile")
@@ -150,36 +185,46 @@ public static class UsersEndpoints
 
             var requestedRole = request.Role ?? Role.Employee;
 
-            var normalizedEmail = request.Email.Trim();
-            var emailLower = normalizedEmail.ToLowerInvariant();
-            var requestedIdLower = !string.IsNullOrWhiteSpace(request.Id)
-                ? request.Id.Trim().ToLowerInvariant()
+            var trimmedEmail = request.Email.Trim();
+            var emailLower = trimmedEmail.ToLowerInvariant();
+            var requestedId = !string.IsNullOrWhiteSpace(request.Id)
+                ? request.Id.Trim()
                 : null;
+            var requestedIdLower = requestedId?.ToLowerInvariant();
 
-            var existing = requestedIdLower is not null
+            await using var tx = await db.Database.BeginTransactionAsync();
+
+            var existing = requestedId is not null && requestedIdLower is not null
                 ? await db.Users
                     .AsNoTracking()
                     .FirstOrDefaultAsync(u =>
-                        u.Email.ToLower() == emailLower ||
-                        u.Id.ToLower() == requestedIdLower)
+                        u.Email == emailLower ||
+                        u.Email == trimmedEmail ||
+                        u.Id == requestedId ||
+                        u.Id == requestedIdLower)
                 : await db.Users
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(u => u.Email.ToLower() == emailLower);
+                    .FirstOrDefaultAsync(u =>
+                        u.Email == emailLower ||
+                        u.Email == trimmedEmail);
 
             var userId = existing?.Id
-                ?? (!string.IsNullOrWhiteSpace(request.Id) ? request.Id.Trim() : $"usr-custom-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
+                ?? requestedId
+                ?? $"usr-custom-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
 
             var created = new User(
                 Id: userId,
                 Name: request.Name.Trim(),
-                Email: normalizedEmail,
+                Email: emailLower,
                 Role: existing?.Role == Role.Admin ? Role.Admin : requestedRole,
                 Department: !string.IsNullOrWhiteSpace(request.Department) ? request.Department.Trim() : "General Operations",
                 JobTitle: !string.IsNullOrWhiteSpace(request.JobTitle) ? request.JobTitle.Trim() : "Team Member",
                 AvatarColor: !string.IsNullOrWhiteSpace(request.AvatarColor) ? request.AvatarColor.Trim() : "bg-indigo-600"
             );
 
-            await SaveUserWithDenormalizedSyncAsync(db, created);
+            await SaveUserWithDenormalizedSyncAsync(db, created, existing);
+            await tx.CommitAsync();
+
             return Results.Created($"/api/users/{created.Id}", created);
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)
@@ -206,18 +251,17 @@ public static class UsersEndpoints
         return app;
     }
 
-    private static async Task SaveUserWithDenormalizedSyncAsync(DeskinationDbContext db, User user)
+    private static async Task SaveUserWithDenormalizedSyncAsync(
+        DeskinationDbContext db,
+        User user,
+        User? existing)
     {
-        await using var tx = await db.Database.BeginTransactionAsync();
-
-        var tracked = await db.Users.FindAsync(user.Id);
-        if (tracked is not null)
+        if (existing is not null)
         {
-            var nameChanged = !string.Equals(tracked.Name, user.Name, StringComparison.Ordinal);
-            var emailChanged = !string.Equals(tracked.Email, user.Email, StringComparison.Ordinal);
-            var departmentChanged = !string.Equals(tracked.Department, user.Department, StringComparison.Ordinal);
+            var nameChanged = !string.Equals(existing.Name, user.Name, StringComparison.Ordinal);
+            var emailChanged = !string.Equals(existing.Email, user.Email, StringComparison.Ordinal);
+            var departmentChanged = !string.Equals(existing.Department, user.Department, StringComparison.Ordinal);
 
-            db.Entry(tracked).State = EntityState.Detached;
             db.Users.Update(user);
             await db.SaveChangesAsync();
 
@@ -244,7 +288,11 @@ public static class UsersEndpoints
             db.Users.Add(user);
             await db.SaveChangesAsync();
         }
-
-        await tx.CommitAsync();
     }
+
+    private static string EscapeLikePattern(string input) =>
+        input
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("%", "\\%", StringComparison.Ordinal)
+            .Replace("_", "\\_", StringComparison.Ordinal);
 }

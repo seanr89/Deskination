@@ -109,11 +109,15 @@ namespace BookingApi.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Date");
+
                     b.HasIndex("DeskId", "Date");
+
+                    b.HasIndex("LocationId", "Date");
 
                     b.HasIndex("UserId", "Date");
 
-                    b.ToTable("Bookings", (string)null);
+                    b.ToTable("Bookings");
                 });
 
             modelBuilder.Entity("BookingApi.Models.Desk", b =>
@@ -182,7 +186,7 @@ namespace BookingApi.Data.Migrations
 
                     b.HasIndex("LocationId", "FloorId");
 
-                    b.ToTable("Desks", (string)null);
+                    b.ToTable("Desks");
                 });
 
             modelBuilder.Entity("BookingApi.Models.Location", b =>
@@ -211,7 +215,7 @@ namespace BookingApi.Data.Migrations
 
                     b.Property<string>("Floors")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasColumnType("jsonb");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -227,7 +231,7 @@ namespace BookingApi.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Locations", (string)null);
+                    b.ToTable("Locations");
                 });
 
             modelBuilder.Entity("BookingApi.Models.User", b =>
@@ -264,7 +268,7 @@ namespace BookingApi.Data.Migrations
                     b.HasIndex("Email")
                         .IsUnique();
 
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users");
                 });
 #pragma warning restore 612, 618
         }

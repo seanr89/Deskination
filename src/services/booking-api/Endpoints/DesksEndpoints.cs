@@ -133,16 +133,22 @@ public static class DesksEndpoints
                 : date.Trim();
 
             IQueryable<Desk> deskQuery = db.Desks.AsNoTracking();
+            IQueryable<Booking> bookingQuery = db.Bookings
+                .AsNoTracking()
+                .Where(b => b.Date == targetDate);
+
             if (!string.IsNullOrWhiteSpace(locationId))
             {
                 var loc = locationId.Trim();
                 deskQuery = deskQuery.Where(d => d.LocationId == loc);
+                bookingQuery = bookingQuery.Where(b => b.LocationId == loc);
             }
 
             if (!string.IsNullOrWhiteSpace(floorId))
             {
                 var flr = floorId.Trim();
                 deskQuery = deskQuery.Where(d => d.FloorId == flr);
+                bookingQuery = bookingQuery.Where(b => b.FloorId == flr);
             }
 
             var desks = await deskQuery.ToListAsync();
@@ -152,12 +158,7 @@ public static class DesksEndpoints
             }
 
             var caller = await principal.ResolveWorkspaceUserAsync(db);
-            var deskIds = desks.Select(d => d.Id).ToList();
-
-            var bookingsOnDate = await db.Bookings
-                .AsNoTracking()
-                .Where(b => deskIds.Contains(b.DeskId) && b.Date == targetDate)
-                .ToListAsync();
+            var bookingsOnDate = await bookingQuery.ToListAsync();
 
             var bookingsByDesk = bookingsOnDate
                 .GroupBy(b => b.DeskId, StringComparer.Ordinal)

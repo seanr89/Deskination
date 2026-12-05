@@ -152,7 +152,7 @@ public static class FirebaseAuthExtensions
             : new User(
                 Id: $"usr-{uid}",
                 Name: principal.GetDisplayName(),
-                Email: email ?? $"{uid}@firebase.local",
+                Email: (email ?? $"{uid}@firebase.local").Trim().ToLowerInvariant(),
                 Role: effectiveRole,
                 Department: effectiveRole == Role.Admin ? "Workplace Operations" : "General Operations",
                 JobTitle: effectiveRole == Role.Admin ? "Office Administrator" : "Team Member",
@@ -172,7 +172,10 @@ public static class FirebaseAuthExtensions
         this ClaimsPrincipal principal,
         DeskinationDbContext db)
     {
-        var uid = principal.GetFirebaseUid() ?? "unknown-uid";
+        var uid = (principal.GetFirebaseUid() ?? "unknown-uid").Trim();
+        var prefixedUid = $"usr-{uid}";
+        var prefixedUidLower = prefixedUid.ToLowerInvariant();
+        var normalizedUidLower = uid.ToLowerInvariant();
         var email = principal.GetEmail()?.Trim();
 
         User? matchedUser;
@@ -181,17 +184,23 @@ public static class FirebaseAuthExtensions
             var normalizedEmail = email.ToLowerInvariant();
             matchedUser = await db.Users
                 .AsNoTracking()
-                .FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail);
+                .FirstOrDefaultAsync(u =>
+                    u.Email == normalizedEmail ||
+                    u.Email == email ||
+                    u.Id == prefixedUid ||
+                    u.Id == uid ||
+                    u.Id == prefixedUidLower ||
+                    u.Id == normalizedUidLower);
         }
         else
         {
-            var prefixedUidLower = $"usr-{uid}".ToLowerInvariant();
-            var normalizedUidLower = uid.ToLowerInvariant();
             matchedUser = await db.Users
                 .AsNoTracking()
                 .FirstOrDefaultAsync(u =>
-                    u.Id.ToLower() == prefixedUidLower ||
-                    u.Id.ToLower() == normalizedUidLower);
+                    u.Id == prefixedUid ||
+                    u.Id == uid ||
+                    u.Id == prefixedUidLower ||
+                    u.Id == normalizedUidLower);
         }
 
         return principal.ToAuthenticatedUserResponse(matchedUser is not null ? [matchedUser] : []);

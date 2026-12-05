@@ -1400,4 +1400,122 @@ public sealed class BookingApiIntegrationTests
         Assert.Equal(HttpStatusCode.TooManyRequests, throttledMutation.StatusCode);
         Assert.True(throttledMutation.Headers.Contains("Retry-After"));
     }
+
+    [Fact]
+    public async Task UserEmailAndUidLookups_NormalizeCaseAndResolveViaIndexedEquality()
+    {
+        await using var factory = new TestWebApplicationFactory();
+
+        // Mixed-case email claim resolves canonical seeded Sarah record and keeps email lowercase
+        using var sarahUpperClient = factory.CreateAuthenticatedClient(
+            email: "SARAH.CHEN@ACME-CORP.INTERNAL",
+            role: "employee",
+            uid: "Uid-Mixed-Case-99");
+
+        var sarahUpsert = await sarahUpperClient.PutAsJsonAsync(
+            "/api/users/me",
+            new UpsertUserRequest(
+                Name: "Sarah Chen",
+                Email: "SARAH.CHEN@ACME-CORP.INTERNAL",
+                Department: "Frontend Engineering"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, sarahUpsert.StatusCode);
+        var sarahProfile = await sarahUpsert.Content.ReadFromJsonAsync<User>(JsonOptions);
+        Assert.NotNull(sarahProfile);
+        Assert.Equal("usr-sarah", sarahProfile.Id);
+        Assert.Equal("sarah.chen@acme-corp.internal", sarahProfile.Email);
+
+        // Admin creating a user with uppercase email persists normalized lowercase email
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        var createUserRes = await adminClient.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequest(
+                Id: null,
+                Name: "Nora Patel",
+                Email: "  NORA.PATEL@ACME-CORP.INTERNAL  ",
+                Role: Role.Employee,
+                Department: "Data Platform"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createUserRes.StatusCode);
+        var createdUser = await createUserRes.Content.ReadFromJsonAsync<User>(JsonOptions);
+        Assert.NotNull(createdUser);
+        Assert.Equal("nora.patel@acme-corp.internal", createdUser.Email);
+    }
+
+    [Fact]
+    public async Task GetBookings_SupportsLimitAndOffsetPagination_AndRejectsInvalidPagination()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var client = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+
+        var badLimit = await client.GetAsync("/api/bookings?limit=0");
+        Assert.Equal(HttpStatusCode.BadRequest, badLimit.StatusCode);
+
+        var badOffset = await client.GetAsync("/api/bookings?offset=-1");
+        Assert.Equal(HttpStatusCode.BadRequest, badOffset.StatusCode);
+
+        var firstPage = await client.GetFromJsonAsync<List<Booking>>("/api/bookings?limit=2&offset=0", JsonOptions);
+        var secondPage = await client.GetFromJsonAsync<List<Booking>>("/api/bookings?limit=2&offset=2", JsonOptions);
+        Assert.NotNull(firstPage);
+        Assert.NotNull(secondPage);
+        Assert.Equal(2, firstPage.Count);
+        Assert.True(secondPage.Count > 0);
+        Assert.DoesNotContain(secondPage, b => firstPage.Any(fp => fp.Id == b.Id));
+        Assert.True(string.CompareOrdinal(firstPage[0].Date, firstPage[1].Date) >= 0);
+    }
+
+    [Fact]
+    public async Task GetWorkspaceAnalytics_ConsolidatesAvailabilityOccupancyColleaguesAndUserStats()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var client = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee",
+            uid: "uid-sarah-analytics");
+
+        var targetDate = FutureUtcDate(6);
+        var todayIso = BookingDomainRules.GetTodayUtcDateString();
+
+        // Create a morning booking on desk-ldn-401 for targetDate
+        var bookingRes = await client.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest(
+                DeskId: "desk-ldn-401",
+                Date: targetDate,
+                Slot: SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, bookingRes.StatusCode);
+
+        var directFloorAvailability = await client.GetFromJsonAsync<Dictionary<string, SlotAvailability>>(
+            $"/api/desks/availability?locationId=loc-london&floorId=flr-ldn-4&date={targetDate}",
+            JsonOptions);
+        Assert.NotNull(directFloorAvailability);
+        Assert.True(directFloorAvailability.ContainsKey("desk-ldn-401"));
+        Assert.False(directFloorAvailability["desk-ldn-401"].Morning);
+        Assert.True(directFloorAvailability["desk-ldn-401"].Afternoon);
+
+        var analytics = await client.GetFromJsonAsync<WorkspaceAnalyticsResponse>(
+            $"/api/workspace/analytics?locationId=loc-london&selectedDate={targetDate}&todayDate={todayIso}&advanceDays=14&userId=usr-sarah",
+            JsonOptions);
+
+        Assert.NotNull(analytics);
+        Assert.True(analytics.AvailabilityByDate.ContainsKey(todayIso));
+        Assert.True(analytics.AvailabilityByDate.ContainsKey(targetDate));
+        Assert.False(analytics.AvailabilityByDate[targetDate]["desk-ldn-401"].Morning);
+        Assert.True(analytics.AvailabilityByDate[targetDate]["desk-ldn-401"].Afternoon);
+
+        Assert.Equal(14, analytics.OccupancyByDate.Count);
+        Assert.True(analytics.OccupancyByDate[targetDate].Booked >= 1);
+
+        Assert.True(analytics.ColleaguesByDate.ContainsKey(targetDate));
+        Assert.Contains(analytics.ColleaguesByDate[targetDate], b => b.DeskId == "desk-ldn-401" && b.UserId == "usr-sarah");
+
+        Assert.NotNull(analytics.UserStats);
+        Assert.True(analytics.UserStats.TotalBookings >= 1);
+    }
 }

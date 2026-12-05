@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Booking, Desk, Location, SlotType, User } from '../types/deskBooking';
 import { EMPTY_USER, type DeskBookingProviderProps } from '../context/deskBookingTypes';
-import { getTodayIsoDate } from '../utils/dateUtils';
+import { formatIsoDate, getTodayIsoDate } from '../utils/dateUtils';
 import { getCurrentIdToken, subscribeToAuthChanges } from '../services/authService';
 import {
   ApiError,
@@ -12,6 +12,18 @@ import {
   fetchUsers,
   upsertCurrentUser,
 } from '../services/apiClient';
+
+export const DEFAULT_BOOKINGS_LOOKBACK_DAYS = 90;
+export const DEFAULT_BOOKINGS_HYDRATION_LIMIT = 500;
+
+export function getBookingsLookbackIsoDate(
+  todayIso: string,
+  lookbackDays = DEFAULT_BOOKINGS_LOOKBACK_DAYS
+): string {
+  const baseDate = new Date(`${todayIso}T00:00:00`);
+  baseDate.setDate(baseDate.getDate() - Math.max(0, lookbackDays));
+  return formatIsoDate(baseDate);
+}
 
 export function extractApiErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
@@ -48,6 +60,10 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
   const [isHydrating, setIsHydrating] = useState<boolean>(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState<number>(0);
+
+  const inFlightHydrationRef = useRef<Promise<void> | null>(null);
+  const lastHydratedUidRef = useRef<string | null>(null);
+  const lastSyncedUserSignatureRef = useRef<string | null>(null);
 
   const bumpDataVersion = useCallback(() => {
     setDataVersion(v => v + 1);
@@ -86,44 +102,66 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
   );
 
   const hydrateFromBackend = useCallback(async () => {
-    setIsHydrating(true);
-    setApiError(null);
-    try {
-      const [remoteUsers, remoteLocations, remoteDesks, remoteBookings] = await Promise.all([
-        fetchUsers(),
-        fetchLocations(),
-        fetchDesks(),
-        fetchBookings(),
-      ]);
-
-      setUsers(remoteUsers);
-      setLocations(remoteLocations);
-      setDesks(remoteDesks);
-      setBookings(remoteBookings);
-      bumpDataVersion();
-
-      if (remoteLocations.length > 0) {
-        setCurrentLocationId(prevLocId => {
-          const validLoc = remoteLocations.find(l => l.id === prevLocId);
-          return validLoc ? validLoc.id : remoteLocations[0].id;
-        });
-        setCurrentFloorId(prevFloorId => {
-          const validFloor = remoteLocations.some(l => l.floors.some(f => f.id === prevFloorId));
-          return validFloor ? prevFloorId : remoteLocations[0].floors[0]?.id || '';
-        });
-      }
-    } catch (err) {
-      setApiError(
-        extractApiErrorMessage(err, 'Unable to load workspace data from booking-api.')
-      );
-    } finally {
-      setIsHydrating(false);
+    if (inFlightHydrationRef.current) {
+      return inFlightHydrationRef.current;
     }
+
+    const task = (async () => {
+      setIsHydrating(true);
+      setApiError(null);
+      try {
+        const startDate = getBookingsLookbackIsoDate(getTodayIsoDate());
+        const [remoteUsers, remoteLocations, remoteDesks, remoteBookings] = await Promise.all([
+          fetchUsers(),
+          fetchLocations(),
+          fetchDesks(),
+          fetchBookings({
+            startDate,
+            limit: DEFAULT_BOOKINGS_HYDRATION_LIMIT,
+          }),
+        ]);
+
+        setUsers(remoteUsers);
+        setLocations(remoteLocations);
+        setDesks(remoteDesks);
+        setBookings(remoteBookings);
+        bumpDataVersion();
+
+        if (remoteLocations.length > 0) {
+          setCurrentLocationId(prevLocId => {
+            const validLoc = remoteLocations.find(l => l.id === prevLocId);
+            return validLoc ? validLoc.id : remoteLocations[0].id;
+          });
+          setCurrentFloorId(prevFloorId => {
+            const validFloor = remoteLocations.some(l => l.floors.some(f => f.id === prevFloorId));
+            return validFloor ? prevFloorId : remoteLocations[0].floors[0]?.id || '';
+          });
+        }
+      } catch (err) {
+        lastHydratedUidRef.current = null;
+        setApiError(
+          extractApiErrorMessage(err, 'Unable to load workspace data from booking-api.')
+        );
+      } finally {
+        setIsHydrating(false);
+        inFlightHydrationRef.current = null;
+      }
+    })();
+
+    inFlightHydrationRef.current = task;
+    return task;
   }, [bumpDataVersion]);
 
   useEffect(() => {
     const unsubscribe = subscribeToAuthChanges(fbUser => {
-      if (fbUser) {
+      if (!fbUser) {
+        lastHydratedUidRef.current = null;
+        lastSyncedUserSignatureRef.current = null;
+        return;
+      }
+
+      if (lastHydratedUidRef.current !== fbUser.uid) {
+        lastHydratedUidRef.current = fbUser.uid;
         void hydrateFromBackend();
       }
     });
@@ -147,10 +185,45 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
       });
       setCurrentUser(user);
 
-      void runAuthenticatedApi(() =>
-        user.id.startsWith('usr-custom-') ? createUserApi(user) : upsertCurrentUser(user)
+      const isCustomUserCreate = user.id.startsWith('usr-custom-');
+      const syncSignature = JSON.stringify({
+        id: user.id,
+        email: user.email.trim().toLowerCase(),
+        name: user.name,
+        department: user.department,
+        jobTitle: user.jobTitle,
+        avatarColor: user.avatarColor,
+        role: user.role,
+      });
+
+      if (!isCustomUserCreate && lastSyncedUserSignatureRef.current === syncSignature) {
+        return;
+      }
+
+      if (!isCustomUserCreate) {
+        lastSyncedUserSignatureRef.current = syncSignature;
+      }
+
+      void runAuthenticatedApi(
+        () => (isCustomUserCreate ? createUserApi(user) : upsertCurrentUser(user)),
+        () => {
+          if (!isCustomUserCreate && lastSyncedUserSignatureRef.current === syncSignature) {
+            lastSyncedUserSignatureRef.current = null;
+          }
+        }
       ).then(saved => {
         if (saved) {
+          if (!isCustomUserCreate) {
+            lastSyncedUserSignatureRef.current = JSON.stringify({
+              id: saved.id,
+              email: saved.email.trim().toLowerCase(),
+              name: saved.name,
+              department: saved.department,
+              jobTitle: saved.jobTitle,
+              avatarColor: saved.avatarColor,
+              role: saved.role,
+            });
+          }
           setUsers(prev => {
             const idx = prev.findIndex(
               u => u.id === saved.id || u.email.toLowerCase() === saved.email.toLowerCase()

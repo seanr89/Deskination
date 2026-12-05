@@ -19,7 +19,7 @@
    - Policies: `AuthPolicies.EmployeeOrAdmin` (authenticated user) and `AuthPolicies.AdminOnly` (`role=admin`, `admin=true`, or `elena.rostova@acme-corp.internal`).
    - `ResolveWorkspaceUserAsync` matches callers against `db.Users` by email or `usr-{uid}` and synthesizes a fallback `User` if not yet persisted.
 3. **Persistence, Migrations, Rules & Seeding (`Data/`)**:
-   - `DeskinationDbContext.cs` stores `Location.Floors`, `Desk.Equipment`, and `Desk.Position` as camelCase JSON strings via EF Core `ValueConverter`/`ValueComparer`, and converts enums to strings.
+   - `DeskinationDbContext.cs` stores `Location.Floors` (`jsonb`), `Desk.Equipment`, and `Desk.Position` as camelCase JSON strings via EF Core `ValueConverter`/`ValueComparer`, and converts enums to strings.
    - `DatabaseConfigurationExtensions.AddDeskinationDatabase` strictly registers PostgreSQL (`UseNpgsql` with the `booking-api` migrations assembly), throwing `InvalidOperationException` if `ConnectionStrings:DefaultConnection` is missing/blank or if `Database:Provider` specifies an unsupported provider.
    - `DeskinationDbContextFactory` provides design-time `IDesignTimeDbContextFactory<DeskinationDbContext>` support targeting PostgreSQL for `dotnet ef` CLI commands (`Data/Migrations/`).
    - `DatabaseMigrationExtensions.ApplyDatabaseMigrationsAsync` runs on startup before seeding: requires a relational provider, applies pending EF Core migrations when `Database:AutoMigrate` is enabled (baselining legacy `EnsureCreatedAsync` schemas to `InitialCreate`), and throws if a non-relational provider is used.
@@ -32,7 +32,7 @@
    - `LocationsEndpoints.cs`: `/api/locations` (CRUD, `/{locationId}/floors/{floorId}/elements`, `/{id}/occupancy`, `/{id}/colleagues`).
    - `DesksEndpoints.cs`: `/api/desks` (CRUD, `/{id}/availability`, `/{id}/allocation`, `/{id}/position`, `/positions` batch tx).
    - `BookingsEndpoints.cs`: `/api/bookings` (list/get, `/` POST transactional booking/request, `/{id}` PUT/DELETE, `/{id}/cancel`, `/{id}/check-in`, `/{id}/approve`, `/{id}/reject`).
-   - `WorkspaceEndpoints.cs`: `/api/workspace/reset` (`AdminOnly`).
+   - `WorkspaceEndpoints.cs`: `/api/workspace/analytics` (`EmployeeOrAdmin`) and `/api/workspace/reset` (`AdminOnly`).
    - `Program.cs` declares `public partial class Program;` for `WebApplicationFactory<Program>`.
 
 ## Verification

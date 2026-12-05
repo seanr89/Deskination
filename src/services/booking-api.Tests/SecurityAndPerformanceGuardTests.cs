@@ -27,6 +27,10 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
         @"\b(foreach|for)\s*\(",
         RegexOptions.Compiled);
 
+    private static readonly Regex UnindexedUserKeyToLowerEqualityRegex = new(
+        @"\.\s*(Id|Email)\s*\.\s*ToLower(?:Invariant)?\s*\(\s*\)\s*==",
+        RegexOptions.Compiled);
+
     private static readonly HashSet<string> MutationMethods = new(StringComparer.OrdinalIgnoreCase)
     {
         HttpMethods.Post,
@@ -179,6 +183,24 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
                         awaitingLoopBodyBrace = false;
                     }
                 }
+            }
+        }
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
+    public void EndpointsAndAuth_DoNotWrapUserIdOrEmailInToLowerEquality()
+    {
+        var violations = new List<string>();
+
+        foreach (var filePath in GetBackendAuthAndEndpointFiles())
+        {
+            var content = File.ReadAllText(filePath);
+            var matches = UnindexedUserKeyToLowerEqualityRegex.Matches(content);
+            foreach (Match match in matches)
+            {
+                violations.Add($"{Path.GetFileName(filePath)}: unindexed column wrapper '{match.Value.Trim()}'.");
             }
         }
 

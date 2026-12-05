@@ -334,3 +334,11 @@ public sealed record WorkspaceSnapshotResponse(
     IReadOnlyList<Booking> Bookings
 );
 
+public sealed record WorkspaceAnalyticsResponse(
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, SlotAvailability>> AvailabilityByDate,
+    IReadOnlyDictionary<string, LocationOccupancyResponse> OccupancyByDate,
+    IReadOnlyDictionary<string, IReadOnlyList<Booking>> ColleaguesByDate,
+    UserStats? UserStats = null
+);
+
+
