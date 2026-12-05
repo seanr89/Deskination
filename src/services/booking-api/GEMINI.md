@@ -16,7 +16,7 @@
 2. **Firebase JWT Authentication & Authorization (`Auth/FirebaseAuthExtensions.cs`)**:
    - Authority / Issuer: `https://securetoken.google.com/officewho-53cec`; Audience: `officewho-53cec`.
    - `GetFirebaseUid()` reads `user_id`, `ClaimTypes.NameIdentifier`, or `sub`; `GetEmail()` reads `email` or `ClaimTypes.Email`.
-   - Policies: `AuthPolicies.EmployeeOrAdmin` (authenticated user) and `AuthPolicies.AdminOnly` (`role=admin`, `admin=true`, or `elena.rostova@acme-corp.internal`).
+   - Policies: `AuthPolicies.EmployeeOrAdmin` (authenticated user), `AuthPolicies.AdminOnly` (`role=admin`/`owner`, `admin=true`, `owner=true`, `elena.rostova@acme-corp.internal`, or `BootstrapOwner:Email`), and `AuthPolicies.OwnerOnly` (`role=owner`, `owner=true`, or `BootstrapOwner:Email` defaulting to `seanrafferty89@gmail.com`).
    - `ResolveWorkspaceUserAsync` matches callers against `db.Users` by email or `usr-{uid}` and synthesizes a fallback `User` if not yet persisted.
 3. **Persistence, Migrations, Rules & Seeding (`Data/`)**:
    - `DeskinationDbContext.cs` stores `Location.Floors` (`jsonb`), `Desk.Equipment`, and `Desk.Position` as camelCase JSON strings via EF Core `ValueConverter`/`ValueComparer`, and converts enums to strings.
@@ -27,7 +27,7 @@
    - `DeskinationSeeder.EnsureSeededAsync` seeds empty tables on startup after migrations run; `ResetToDefaultsAsync` powers `POST /api/workspace/reset`.
 4. **Minimal API Endpoint Groups (`Endpoints/` + `Program.cs`)**:
    - `Program.cs`: `UseForwardedHeaders()` (`X-Forwarded-For` / `X-Forwarded-Proto`, restricted to loopback + configured `ForwardedHeaders:KnownProxies` / `KnownIPNetworks` outside `Development`), `UseRateLimiter()` (`BookingMutations`, `SearchQueries`, and global partitioned limits), `GET /api/health` (unauthenticated lightweight `CanConnectAsync` readiness probe), `GET /api/diagnostics` (`AdminOnly` status, provider, and entity counts), and CORS policy `"DeskUiClient"` resolved from `Cors:AllowedOrigins` (defaulting to `http://localhost:3000`, `http://localhost:5173`).
-   - `AuthEndpoints.cs`: `/api/auth` (`/status`, `/me`, `/admin-check`).
+   - `AuthEndpoints.cs`: `/api/auth` (`/status`, `/me`, `/admin-check`, `/owner-check`).
    - `UsersEndpoints.cs`: `/api/users` (list, `/me` GET/PUT, `/{id}`, `/` POST, `/{id}/stats`).
    - `LocationsEndpoints.cs`: `/api/locations` (CRUD, `/{locationId}/floors/{floorId}/elements`, `/{id}/occupancy`, `/{id}/colleagues`).
    - `DesksEndpoints.cs`: `/api/desks` (CRUD, `/{id}/availability`, `/{id}/allocation`, `/{id}/position`, `/positions` batch tx).

@@ -243,10 +243,10 @@ public static class BookingsEndpoints
 
             var availability = BookingDomainRules.ComputeDeskAvailability(targetDesk, deskBookingsOnDate, caller);
             var isApprovalRequest = request.IsApprovalRequest == true ||
-                                    ((availability.RequiresApproval == true) && caller.Role != Role.Admin);
+                                    ((availability.RequiresApproval == true) && !caller.Role.HasAdminPrivileges());
 
             // 2. Desk Allocation Policy (Designated Desk check)
-            if (availability.IsDesignatedToOther == true && caller.Role != Role.Admin && !isApprovalRequest)
+            if (availability.IsDesignatedToOther == true && !caller.Role.HasAdminPrivileges() && !isApprovalRequest)
             {
                 return Results.Json(
                     new BookingActionResponse(
@@ -296,7 +296,7 @@ public static class BookingsEndpoints
 
             var floor = location?.Floors.FirstOrDefault(f => f.Id == targetDesk.FloorId);
 
-            var initialStatus = isApprovalRequest && caller.Role != Role.Admin
+            var initialStatus = isApprovalRequest && !caller.Role.HasAdminPrivileges()
                 ? BookingStatus.PendingApproval
                 : BookingStatus.Confirmed;
 
@@ -365,7 +365,7 @@ public static class BookingsEndpoints
             }
 
             var caller = await principal.ResolveWorkspaceUserAsync(db);
-            if (caller.Role != Role.Admin && !string.Equals(existing.UserId, caller.Id, StringComparison.OrdinalIgnoreCase))
+            if (!caller.Role.HasAdminPrivileges() && !string.Equals(existing.UserId, caller.Id, StringComparison.OrdinalIgnoreCase))
             {
                 return Results.Forbid();
             }
@@ -460,7 +460,7 @@ public static class BookingsEndpoints
             }
 
             var caller = await principal.ResolveWorkspaceUserAsync(db);
-            if (caller.Role != Role.Admin && !string.Equals(existing.UserId, caller.Id, StringComparison.OrdinalIgnoreCase))
+            if (!caller.Role.HasAdminPrivileges() && !string.Equals(existing.UserId, caller.Id, StringComparison.OrdinalIgnoreCase))
             {
                 return Results.Forbid();
             }
@@ -611,7 +611,7 @@ public static class BookingsEndpoints
         }
 
         var caller = await principal.ResolveWorkspaceUserAsync(db);
-        if (caller.Role != Role.Admin && !string.Equals(existing.UserId, caller.Id, StringComparison.OrdinalIgnoreCase))
+        if (!caller.Role.HasAdminPrivileges() && !string.Equals(existing.UserId, caller.Id, StringComparison.OrdinalIgnoreCase))
         {
             return Results.Forbid();
         }

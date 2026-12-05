@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useDeskBooking } from '../context/DeskBookingContext';
 import { Desk, SlotType, DeskType, Floor, DeskAllocationType } from '../types/deskBooking';
 import { getTodayIsoDate, formatIsoDate } from '../utils/dateUtils';
+import { hasAdminAccess } from '../utils/roleUtils';
 import { InteractiveFloorPlan } from './InteractiveFloorPlan';
 import { EditableFloorPlan } from './EditableFloorPlan';
 import { DeskAvailabilityCalendarView } from './DeskAvailabilityCalendarView';
@@ -657,8 +658,8 @@ export const BookDeskView: React.FC = () => {
                 desk.designatedUserId === currentUser.id || 
                 (Boolean(desk.designatedDepartment) && desk.designatedDepartment === currentUser.department)
               );
-              const isDesignatedToOther = isDesignated && !isDesignatedToMe && currentUser.role !== 'admin';
-              const requiresApproval = (desk.allocationType === 'requires_approval' || desk.requiresApproval) && currentUser.role !== 'admin';
+              const isDesignatedToOther = isDesignated && !isDesignatedToMe && !hasAdminAccess(currentUser.role);
+              const requiresApproval = (desk.allocationType === 'requires_approval' || desk.requiresApproval) && !hasAdminAccess(currentUser.role);
 
               return (
                 <div

@@ -2,9 +2,11 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using BookingApi.Auth;
 using BookingApi.Data;
 using BookingApi.Models;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -76,6 +78,7 @@ public sealed class BookingApiIntegrationTests
     }
 
     [Theory]
+    [InlineData("/api/auth/owner-check")]
     [InlineData("/api/diagnostics")]
     [InlineData("/api/locations")]
     [InlineData("/api/desks")]
@@ -1517,5 +1520,146 @@ public sealed class BookingApiIntegrationTests
 
         Assert.NotNull(analytics.UserStats);
         Assert.True(analytics.UserStats.TotalBookings >= 1);
+    }
+
+    [Fact]
+    public async Task BootstrapOwner_IsSeededByDefault_ReconciledOnPopulatedDatabase_AndRetainedAcrossReset()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        // 1. Default seeded users include seanrafferty89@gmail.com with wire role "owner"
+        var usersJson = await adminClient.GetFromJsonAsync<JsonElement>("/api/users");
+        var usersArray = usersJson.EnumerateArray().ToList();
+        var ownerEntry = usersArray.SingleOrDefault(u =>
+            string.Equals(u.GetProperty("email").GetString(), BootstrapOwnerOptions.DefaultEmail, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(JsonValueKind.Object, ownerEntry.ValueKind);
+        Assert.Equal("owner", ownerEntry.GetProperty("role").GetString());
+        Assert.Equal(BootstrapOwnerOptions.DefaultId, ownerEntry.GetProperty("id").GetString());
+
+        // 2. Simulate an already-populated DB where seanrafferty89@gmail.com was downgraded to Employee
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            var existingOwner = await db.Users.AsNoTracking().SingleAsync(u => u.Email == BootstrapOwnerOptions.DefaultEmail);
+            db.Users.Update(existingOwner with { Role = Role.Employee });
+            await db.SaveChangesAsync();
+        }
+
+        // Re-running EnsureSeededAsync on a non-empty database upgrades seanrafferty89@gmail.com back to Owner
+        await DeskinationSeeder.EnsureSeededAsync(factory.Services);
+
+        using (var verifyScope = factory.Services.CreateScope())
+        {
+            var db = verifyScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            var reconciled = await db.Users.AsNoTracking().SingleAsync(u => u.Email == BootstrapOwnerOptions.DefaultEmail);
+            Assert.Equal(Role.Owner, reconciled.Role);
+        }
+
+        // 3. Simulate an already-populated DB where the owner record was removed completely
+        using (var deleteScope = factory.Services.CreateScope())
+        {
+            var db = deleteScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            await db.Users.Where(u => u.Email == BootstrapOwnerOptions.DefaultEmail).ExecuteDeleteAsync();
+            Assert.True(await db.Users.AnyAsync());
+        }
+
+        await DeskinationSeeder.EnsureSeededAsync(factory.Services);
+
+        using (var verifyInsertedScope = factory.Services.CreateScope())
+        {
+            var db = verifyInsertedScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            var reseeded = await db.Users.AsNoTracking().SingleAsync(u => u.Email == BootstrapOwnerOptions.DefaultEmail);
+            Assert.Equal(Role.Owner, reseeded.Role);
+        }
+
+        // 4. Workspace reset retains seanrafferty89@gmail.com as Owner
+        var resetRes = await adminClient.PostAsync("/api/workspace/reset", null);
+        Assert.Equal(HttpStatusCode.OK, resetRes.StatusCode);
+
+        var snapshot = await resetRes.Content.ReadFromJsonAsync<WorkspaceSnapshotResponse>(JsonOptions);
+        Assert.NotNull(snapshot);
+        var resetOwner = Assert.Single(snapshot.Users, u =>
+            string.Equals(u.Email, BootstrapOwnerOptions.DefaultEmail, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(Role.Owner, resetOwner.Role);
+    }
+
+    [Fact]
+    public async Task OwnerAuthorizationAndNonDemotion_EnforcesOwnerHierarchy()
+    {
+        await using var factory = new TestWebApplicationFactory();
+
+        // Owner signs in with a standard Firebase employee claim; backend reconciles seanrafferty89@gmail.com as Owner
+        using var seanClient = factory.CreateAuthenticatedClient(
+            email: "SEANRAFFERTY89@GMAIL.COM",
+            role: "employee",
+            uid: "firebase-sean-owner");
+
+        using var elenaAdminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        // 1. Owner passes EmployeeOrAdmin, AdminOnly, and OwnerOnly
+        Assert.Equal(HttpStatusCode.OK, (await seanClient.GetAsync("/api/auth/admin-check")).StatusCode);
+        var ownerCheckRes = await seanClient.GetAsync("/api/auth/owner-check");
+        Assert.Equal(HttpStatusCode.OK, ownerCheckRes.StatusCode);
+        var ownerCheckPayload = await ownerCheckRes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("owner", ownerCheckPayload.GetProperty("role").GetString());
+
+        // Regular Admin passes AdminOnly but receives 403 Forbidden on OwnerOnly
+        Assert.Equal(HttpStatusCode.OK, (await elenaAdminClient.GetAsync("/api/auth/admin-check")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await elenaAdminClient.GetAsync("/api/auth/owner-check")).StatusCode);
+
+        // 2. PUT /api/users/me cannot demote seanrafferty89@gmail.com even with Role=Employee in payload
+        var selfSyncRes = await seanClient.PutAsJsonAsync(
+            "/api/users/me",
+            new UpsertUserRequest(
+                Name: "Sean Rafferty",
+                Email: "seanrafferty89@gmail.com",
+                Department: "Platform & Executive Leadership",
+                JobTitle: "Platform Owner",
+                Role: Role.Employee),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, selfSyncRes.StatusCode);
+        var syncedOwner = await selfSyncRes.Content.ReadFromJsonAsync<User>(JsonOptions);
+        Assert.NotNull(syncedOwner);
+        Assert.Equal(Role.Owner, syncedOwner.Role);
+        Assert.Equal("seanrafferty89@gmail.com", syncedOwner.Email);
+
+        // 3. Regular Admin cannot create or modify Owner accounts via POST /api/users
+        var createOwnerByAdmin = await elenaAdminClient.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequest(
+                Id: null,
+                Name: "Attempted Owner",
+                Email: "spoof.owner@acme-corp.internal",
+                Role: Role.Owner),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, createOwnerByAdmin.StatusCode);
+
+        var modifyBootstrapOwnerByAdmin = await elenaAdminClient.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequest(
+                Id: BootstrapOwnerOptions.DefaultId,
+                Name: "Downgrade Sean",
+                Email: "seanrafferty89@gmail.com",
+                Role: Role.Employee),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, modifyBootstrapOwnerByAdmin.StatusCode);
+
+        // 4. Owner has full admin booking privileges (bypasses requires_approval)
+        var ownerBookingRes = await seanClient.PostAsJsonAsync(
+            "/api/bookings",
+            new CreateBookingRequest(
+                DeskId: "desk-ldn-420",
+                Date: FutureUtcDate(11),
+                Slot: SlotType.Morning),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, ownerBookingRes.StatusCode);
+        var action = await ownerBookingRes.Content.ReadFromJsonAsync<BookingActionResponse>(JsonOptions);
+        Assert.NotNull(action?.Booking);
+        Assert.Equal(BookingStatus.Confirmed, action.Booking.Status);
     }
 }

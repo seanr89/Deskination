@@ -1,3 +1,4 @@
+using BookingApi.Auth;
 using BookingApi.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -5,6 +6,20 @@ namespace BookingApi.Data;
 
 public static class DeskinationSeeder
 {
+    public static User CreateBootstrapOwnerUser(BootstrapOwnerOptions? options = null)
+    {
+        var effective = options ?? new BootstrapOwnerOptions();
+        return new User(
+            Id: effective.NormalizedId,
+            Name: effective.Name,
+            Email: effective.NormalizedEmail,
+            Role: Role.Owner,
+            Department: effective.Department,
+            JobTitle: effective.JobTitle,
+            AvatarColor: effective.AvatarColor
+        );
+    }
+
     public static IReadOnlyList<User> InitialUsers { get; } =
     [
         new(
@@ -51,7 +66,8 @@ public static class DeskinationSeeder
             Department: "Workplace Operations",
             JobTitle: "Director of Workplace & Facilities",
             AvatarColor: "bg-blue-700"
-        )
+        ),
+        CreateBootstrapOwnerUser()
     ];
 
     public static IReadOnlyList<Location> InitialLocations { get; } =
@@ -986,10 +1002,47 @@ public static class DeskinationSeeder
         )
     ];
 
+    public static async Task<User> EnsureBootstrapOwnerAsync(
+        DeskinationDbContext db,
+        BootstrapOwnerOptions? options = null)
+    {
+        var effective = options ?? new BootstrapOwnerOptions();
+        var ownerEmail = effective.NormalizedEmail;
+        var ownerId = effective.NormalizedId;
+
+        var existing = await db.Users
+            .AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Email == ownerEmail || u.Id == ownerId);
+
+        if (existing is null)
+        {
+            var owner = CreateBootstrapOwnerUser(effective);
+            db.Users.Add(owner);
+            await db.SaveChangesAsync();
+            return owner;
+        }
+
+        if (existing.Role != Role.Owner || !string.Equals(existing.Email, ownerEmail, StringComparison.Ordinal))
+        {
+            var upgraded = existing with
+            {
+                Email = ownerEmail,
+                Role = Role.Owner
+            };
+            db.Users.Update(upgraded);
+            await db.SaveChangesAsync();
+            return upgraded;
+        }
+
+        return existing;
+    }
+
     public static async Task EnsureSeededAsync(IServiceProvider services)
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+        var ownerOptions = scope.ServiceProvider.GetService<BootstrapOwnerOptions>()
+            ?? new BootstrapOwnerOptions();
 
         if (!await db.Users.AnyAsync())
         {
@@ -1012,9 +1065,12 @@ public static class DeskinationSeeder
         }
 
         await db.SaveChangesAsync();
+        await EnsureBootstrapOwnerAsync(db, ownerOptions);
     }
 
-    public static async Task<WorkspaceSnapshotResponse> ResetToDefaultsAsync(DeskinationDbContext db)
+    public static async Task<WorkspaceSnapshotResponse> ResetToDefaultsAsync(
+        DeskinationDbContext db,
+        BootstrapOwnerOptions? ownerOptions = null)
     {
         db.Bookings.RemoveRange(await db.Bookings.ToListAsync());
         db.Desks.RemoveRange(await db.Desks.ToListAsync());
@@ -1028,8 +1084,12 @@ public static class DeskinationSeeder
         db.Bookings.AddRange(InitialBookings);
         await db.SaveChangesAsync();
 
+        await EnsureBootstrapOwnerAsync(db, ownerOptions);
+
+        var seededUsers = await db.Users.AsNoTracking().ToListAsync();
+
         return new WorkspaceSnapshotResponse(
-            Users: InitialUsers,
+            Users: seededUsers,
             Locations: InitialLocations,
             Desks: InitialDesks,
             Bookings: InitialBookings

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Desk, SlotType, Booking } from '../types/deskBooking';
 import { useDeskBooking } from '../context/DeskBookingContext';
 import { downloadCalendarEvent } from '../utils/calendarExport';
+import { hasAdminAccess } from '../utils/roleUtils';
 import { 
   X, 
   CheckCircle2, 
@@ -60,8 +61,8 @@ export const DeskModal: React.FC<DeskModalProps> = ({ desk, onClose, onBookingSu
     desk.designatedUserId === currentUser.id ||
     (Boolean(desk.designatedDepartment) && desk.designatedDepartment === currentUser.department)
   );
-  const isDesignatedToOther = isDesignated && !isDesignatedToMe && currentUser.role !== 'admin';
-  const requiresApproval = (desk.allocationType === 'requires_approval' || desk.requiresApproval || isDesignatedToOther) && currentUser.role !== 'admin';
+  const isDesignatedToOther = isDesignated && !isDesignatedToMe && !hasAdminAccess(currentUser.role);
+  const requiresApproval = (desk.allocationType === 'requires_approval' || desk.requiresApproval || isDesignatedToOther) && !hasAdminAccess(currentUser.role);
 
   // Check if current user has an active booking or pending request on this desk
   const existingActiveBooking = bookings.find(

@@ -22,6 +22,7 @@ import type {
   UserProfileMetadata,
 } from '../types/auth';
 import type { Role, User as WorkspaceUser } from '../types/deskBooking';
+import { isOwnerRole } from '../utils/roleUtils';
 
 const PROFILE_METADATA_STORAGE_KEY = 'deskination_auth_profile_meta_v1';
 
@@ -155,7 +156,7 @@ function formatNameFromEmail(email: string): string {
 /**
  * Maps a Firebase User + ID token claims to a Deskination `User` profile.
  * - Matches by email against existing workspace profiles (`existingUsers`)
- * - Checks Firebase custom claims (`role === 'admin'` or `admin === true`)
+ * - Checks Firebase custom claims (`role === 'owner'`, `owner === true`, `role === 'admin'`, or `admin === true`)
  * - Defaults new authenticated users to the `'employee'` role
  */
 export function mapFirebaseUserToWorkspaceUser(
@@ -172,7 +173,9 @@ export function mapFirebaseUserToWorkspaceUser(
   const storedMeta = getUserProfileMetadata(firebaseUser.uid, firebaseUser.email);
   const claims = tokenResult?.claims || {};
   const claimRole: Role | undefined =
-    claims.role === 'admin' || claims.admin === true
+    claims.role === 'owner' || claims.owner === true
+      ? 'owner'
+      : claims.role === 'admin' || claims.admin === true
       ? 'admin'
       : claims.role === 'employee'
       ? 'employee'
@@ -186,7 +189,9 @@ export function mapFirebaseUserToWorkspaceUser(
         firebaseUser.displayName ||
         storedMeta?.displayName ||
         matchedWorkspaceUser.name,
-      role: claimRole || matchedWorkspaceUser.role,
+      role: isOwnerRole(matchedWorkspaceUser.role)
+        ? 'owner'
+        : claimRole || matchedWorkspaceUser.role,
       department:
         overrideMeta?.department ||
         storedMeta?.department ||

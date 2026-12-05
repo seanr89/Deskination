@@ -74,6 +74,15 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
                 continue;
             }
 
+            var requiresOwner =
+                string.Equals(pattern, "/api/auth/owner-check", StringComparison.OrdinalIgnoreCase);
+
+            if (requiresOwner &&
+                !authorizeData.Any(a => string.Equals(a.Policy, AuthPolicies.OwnerOnly, StringComparison.Ordinal)))
+            {
+                violations.Add($"Route '{methodSummary} {pattern}' must require policy '{AuthPolicies.OwnerOnly}'.");
+            }
+
             var requiresAdmin =
                 RequiresAdminPolicy(pattern, methods);
 

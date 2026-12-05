@@ -165,6 +165,11 @@ public sealed class TestAuthHandler(
             claims.Add(new Claim("admin", "true"));
         }
 
+        if (string.Equals(role, "owner", StringComparison.OrdinalIgnoreCase))
+        {
+            claims.Add(new Claim("owner", "true"));
+        }
+
         var identity = new ClaimsIdentity(claims, SchemeName, "name", "role");
         var principal = new ClaimsPrincipal(identity);
         var ticket = new AuthenticationTicket(principal, SchemeName);

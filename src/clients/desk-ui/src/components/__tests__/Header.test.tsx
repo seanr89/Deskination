@@ -34,6 +34,16 @@ const adminUser: User = {
   avatarColor: 'bg-blue-700',
 };
 
+const ownerUser: User = {
+  id: 'usr-owner-sean',
+  name: 'Sean Rafferty',
+  email: 'seanrafferty89@gmail.com',
+  role: 'owner',
+  department: 'Platform & Executive Leadership',
+  jobTitle: 'Platform Owner',
+  avatarColor: 'bg-slate-900',
+};
+
 function createDeskContextMock(
   overrides: Partial<ReturnType<typeof DeskBookingContext.useDeskBooking>> = {}
 ) {
@@ -154,5 +164,19 @@ describe('Header', () => {
     expect(html).toContain('Office Admin');
     expect(html).toContain('ER');
     expect(html).toContain('aria-current="page"');
+  });
+
+  it('displays Platform Owner label for owner users', () => {
+    mockedUseDeskBooking.mockReturnValue(
+      createDeskContextMock({ currentUser: ownerUser })
+    );
+
+    const html = renderToStaticMarkup(
+      <Header currentView="book" onNavigate={vi.fn()} />
+    );
+
+    expect(html).toContain('Sean Rafferty');
+    expect(html).toContain('Platform Owner');
+    expect(html).toContain('SR');
   });
 });

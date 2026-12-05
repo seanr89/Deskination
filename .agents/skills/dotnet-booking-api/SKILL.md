@@ -25,7 +25,7 @@ All C# models and DTOs in `src/services/booking-api/Models/DeskBookingModels.cs`
 - **Firebase JWT Bearer (`AddFirebaseAuthentication`)**:
   - Reads `Firebase:ProjectId` (default `"officewho-53cec"`), configuring `Authority = https://securetoken.google.com/{ProjectId}` and `ValidAudience = {ProjectId}`.
   - Extracts UID (`user_id`, `ClaimTypes.NameIdentifier`, `sub`) and email (`email`, `ClaimTypes.Email`).
-  - Registers `AuthPolicies.EmployeeOrAdmin` (`RequireAuthenticatedUser()`) and `AuthPolicies.AdminOnly` (`AdminRoleAuthorizationHandler`: verified claims `role=admin`, `admin=true`, `elena.rostova@acme-corp.internal`, or DB `Role.Admin`).
+  - Registers `AuthPolicies.EmployeeOrAdmin` (`RequireAuthenticatedUser()`), `AuthPolicies.AdminOnly` (`AdminRoleAuthorizationHandler`: verified claims `role=admin`/`owner`, `admin=true`, `owner=true`, `elena.rostova@acme-corp.internal`, `BootstrapOwner:Email`, or DB `Role.Admin`/`Role.Owner`), and `AuthPolicies.OwnerOnly` (`OwnerRoleAuthorizationHandler`: `role=owner`, `owner=true`, `BootstrapOwner:Email` defaulting to `seanrafferty89@gmail.com`, or DB `Role.Owner`).
   - `ResolveAuthenticatedUserAsync(db)` / `ResolveWorkspaceUserAsync(db)` queries `db.Users` via targeted email or UID lookup (without loading the full `Users` table) and synthesizes a fallback profile if not yet persisted.
 - **Testability**: `Program.cs` ends with `public partial class Program;` for `WebApplicationFactory<Program>`.
 
@@ -38,6 +38,7 @@ All C# models and DTOs in `src/services/booking-api/Models/DeskBookingModels.cs`
   - `GET /api/auth/status` (unauthenticated): Firebase config & current caller claim summary.
   - `GET /api/auth/me` (`EmployeeOrAdmin`): returns `AuthenticatedUserResponse`.
   - `GET /api/auth/admin-check` (`AdminOnly`): verifies admin policy enforcement.
+  - `GET /api/auth/owner-check` (`OwnerOnly`): verifies platform owner policy enforcement.
 - **Users (`Endpoints/UsersEndpoints.cs`, `/api/users`, `EmployeeOrAdmin`)**:
   - `GET /api/users` (optional `search`, `department`, `role`), `GET /api/users/me`, `PUT /api/users/me`, `GET /api/users/{id}`, `POST /api/users` (`AdminOnly`), `GET /api/users/{id}/stats` (`referenceDate`, `month`).
 - **Locations (`Endpoints/LocationsEndpoints.cs`, `/api/locations`, `EmployeeOrAdmin`)**:

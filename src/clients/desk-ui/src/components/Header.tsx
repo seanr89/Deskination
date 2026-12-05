@@ -2,6 +2,7 @@ import React from 'react';
 import { useDeskBooking } from '../context/DeskBookingContext';
 import { useAuth } from '../hooks/useAuth';
 import { Building2, User, Shield, LogOut, KeyRound } from 'lucide-react';
+import { isOwnerRole } from '../utils/roleUtils';
 
 export type WorkspaceView = 'book' | 'dashboard' | 'admin' | 'directory' | 'profile';
 
@@ -114,7 +115,11 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
                   {currentUser.name}
                 </div>
                 <div className="text-[11px] text-slate-500 leading-tight">
-                  {currentUser.role === 'admin' ? 'Office Admin' : currentUser.department}
+                  {isOwnerRole(currentUser.role)
+                    ? 'Platform Owner'
+                    : currentUser.role === 'admin'
+                    ? 'Office Admin'
+                    : currentUser.department}
                 </div>
               </div>
             </button>

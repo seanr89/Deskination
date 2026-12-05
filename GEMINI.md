@@ -50,7 +50,7 @@ desk-ui (React 19 SPA :3000)
 
 All changes across `src/clients/desk-ui/src/types/deskBooking.ts` and `src/services/booking-api/Models/DeskBookingModels.cs` must preserve 1:1 wire compatibility (camelCase properties, snake_case enum strings):
 
-1. **Roles (`Role`)**: `'employee' | 'admin'`
+1. **Roles (`Role`)**: `'employee' | 'admin' | 'owner'` (`owner` supersedes `admin` and `employee`; `BootstrapOwner:Email` defaults to `seanrafferty89@gmail.com`)
 2. **Time Slots (`SlotType`)**: `'morning' | 'afternoon' | 'full_day'`
    - `full_day` conflicts with `morning`, `afternoon`, and `full_day` on the same desk and `YYYY-MM-DD` date.
    - `morning` and `afternoon` can coexist on the same desk and date for different bookings.

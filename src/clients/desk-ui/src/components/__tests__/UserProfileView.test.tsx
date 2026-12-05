@@ -34,6 +34,16 @@ const adminUser: User = {
   avatarColor: 'bg-blue-700',
 };
 
+const ownerUser: User = {
+  id: 'usr-owner-sean',
+  name: 'Sean Rafferty',
+  email: 'seanrafferty89@gmail.com',
+  role: 'owner',
+  department: 'Platform & Executive Leadership',
+  jobTitle: 'Platform Owner',
+  avatarColor: 'bg-slate-900',
+};
+
 const mockLocation: Location = {
   id: 'loc-belfast',
   name: 'Belfast Hub (Titanic Quarter)',
@@ -181,6 +191,23 @@ describe('UserProfileView', () => {
 
     expect(html).toContain('Elena Rostova');
     expect(html).toContain('Office Operations Admin');
+    expect(html).toContain('Approve or reject pending desk requests');
+    expect(html).not.toContain('Admin role required');
+  });
+
+  it('renders Platform Owner badge and active full permissions when role is owner', () => {
+    mockedUseDeskBooking.mockReturnValue(
+      createDeskContextMock({ currentUser: ownerUser })
+    );
+    mockedUseAuth.mockReturnValue(
+      createAuthMock({ workspaceUser: ownerUser })
+    );
+
+    const html = renderToStaticMarkup(<UserProfileView />);
+
+    expect(html).toContain('Sean Rafferty');
+    expect(html).toContain('seanrafferty89@gmail.com');
+    expect(html).toContain('Platform Owner');
     expect(html).toContain('Approve or reject pending desk requests');
     expect(html).not.toContain('Admin role required');
   });

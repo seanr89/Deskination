@@ -6,7 +6,17 @@ namespace BookingApi.Models;
 public enum Role
 {
     [JsonStringEnumMemberName("employee")] Employee,
-    [JsonStringEnumMemberName("admin")] Admin
+    [JsonStringEnumMemberName("admin")] Admin,
+    [JsonStringEnumMemberName("owner")] Owner
+}
+
+public static class RoleExtensions
+{
+    public static bool HasAdminPrivileges(this Role role) =>
+        role is Role.Admin or Role.Owner;
+
+    public static Role MaxRole(Role first, Role second) =>
+        (Role)Math.Max((int)first, (int)second);
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<SlotType>))]

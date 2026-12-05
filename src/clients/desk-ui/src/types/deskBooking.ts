@@ -1,4 +1,4 @@
-export type Role = 'employee' | 'admin';
+export type Role = 'employee' | 'admin' | 'owner';
 
 export type SlotType = 'morning' | 'afternoon' | 'full_day';
 

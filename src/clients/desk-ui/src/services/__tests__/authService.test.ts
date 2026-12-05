@@ -214,6 +214,50 @@ describe('authService', () => {
       ).toBe('employee');
     });
 
+    it('preserves owner role for backend-hydrated Platform Owner and ignores localStorage owner spoofing', () => {
+      const ownerUsers: WorkspaceUser[] = [
+        ...existingUsers,
+        {
+          id: 'usr-owner-sean',
+          name: 'Sean Rafferty',
+          email: 'seanrafferty89@gmail.com',
+          role: 'owner',
+          department: 'Platform & Executive Leadership',
+          jobTitle: 'Platform Owner',
+          avatarColor: 'bg-slate-900',
+        },
+      ];
+
+      const seanFbUser = createMockFirebaseUser({
+        uid: 'fb-sean-1',
+        email: 'SEANRAFFERTY89@GMAIL.COM',
+      });
+
+      expect(mapFirebaseUserToWorkspaceUser(seanFbUser, ownerUsers).role).toBe('owner');
+      expect(
+        mapFirebaseUserToWorkspaceUser(
+          seanFbUser,
+          ownerUsers,
+          createTokenResult({ role: 'employee' })
+        ).role
+      ).toBe('owner');
+
+      const employeeFbUser = createMockFirebaseUser({
+        uid: 'fb-sarah',
+        email: 'sarah.chen@acme-corp.internal',
+      });
+      saveUserProfileMetadata('fb-sarah', { role: 'owner' });
+      expect(mapFirebaseUserToWorkspaceUser(employeeFbUser, ownerUsers).role).toBe('employee');
+
+      expect(
+        mapFirebaseUserToWorkspaceUser(
+          employeeFbUser,
+          ownerUsers,
+          createTokenResult({ owner: true })
+        ).role
+      ).toBe('owner');
+    });
+
     it('defaults unmatched Firebase users and derives formatted name from email local part', () => {
       const fbUser = createMockFirebaseUser({
         uid: 'new-user-42',
