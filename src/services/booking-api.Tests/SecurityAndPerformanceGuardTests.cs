@@ -216,6 +216,47 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
         Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
     }
 
+    [Fact]
+    public void CollectionListEndpoints_AlwaysBoundQueriesWithTake()
+    {
+        var apiRoot = LocateBookingApiDirectory();
+        var filesToCheck = new[]
+        {
+            Path.Combine(apiRoot, "Endpoints", "BookingsEndpoints.cs"),
+            Path.Combine(apiRoot, "Endpoints", "UsersEndpoints.cs"),
+            Path.Combine(apiRoot, "Endpoints", "DesksEndpoints.cs")
+        };
+
+        var violations = new List<string>();
+        foreach (var filePath in filesToCheck)
+        {
+            var content = File.ReadAllText(filePath);
+            var mapGetIndex = content.IndexOf("group.MapGet(\"/\"", StringComparison.Ordinal);
+            if (mapGetIndex < 0)
+            {
+                violations.Add($"{Path.GetFileName(filePath)}: missing collection MapGet(\"/\") handler.");
+                continue;
+            }
+
+            var nextMapIndex = content.IndexOf("group.Map", mapGetIndex + 10, StringComparison.Ordinal);
+            var handlerBody = nextMapIndex > mapGetIndex
+                ? content[mapGetIndex..nextMapIndex]
+                : content[mapGetIndex..];
+
+            if (!handlerBody.Contains(".Take(", StringComparison.Ordinal))
+            {
+                violations.Add($"{Path.GetFileName(filePath)}: collection MapGet(\"/\") handler must bound results with .Take(...).");
+            }
+
+            if (!handlerBody.Contains("ApplyPaginationHeaders(", StringComparison.Ordinal))
+            {
+                violations.Add($"{Path.GetFileName(filePath)}: collection MapGet(\"/\") handler must emit pagination metadata headers.");
+            }
+        }
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
     private static bool RequiresAdminPolicy(string pattern, IReadOnlyList<string> methods)
     {
         if (string.Equals(pattern, "/api/auth/admin-check", StringComparison.OrdinalIgnoreCase) ||

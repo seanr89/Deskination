@@ -45,6 +45,10 @@ export const AdminConsole: React.FC = () => {
     updateDesk,
     deleteDesk,
     bookings,
+    bookingsTotalCount,
+    bookingsHasMore,
+    isLoadingMoreBookings,
+    loadMoreBookings,
     cancelBooking,
     approveBookingRequest,
     rejectBookingRequest,
@@ -652,6 +656,25 @@ export const AdminConsole: React.FC = () => {
             </table>
           </div>
 
+          {(bookingsHasMore || bookingsTotalCount > bookings.length) && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs text-slate-600">
+              <span>
+                Showing <span className="font-semibold text-slate-900">{bookings.length}</span> of{' '}
+                <span className="font-semibold text-slate-900">{bookingsTotalCount}</span> bookings (last 90 days)
+              </span>
+              {bookingsHasMore && (
+                <button
+                  type="button"
+                  onClick={() => void loadMoreBookings()}
+                  disabled={isLoadingMoreBookings}
+                  className="px-3.5 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 disabled:opacity-60 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0"
+                >
+                  {isLoadingMoreBookings ? 'Loading...' : 'Load more bookings'}
+                </button>
+              )}
+            </div>
+          )}
+
         </div>
       )}
 
@@ -1127,7 +1150,7 @@ export const AdminConsole: React.FC = () => {
             <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
               <div className="text-xs font-medium text-slate-500">Total Bookings Recorded</div>
               <div className="mt-2 text-2xl font-bold text-slate-900 font-mono">
-                {bookings.length}
+                {bookingsTotalCount > bookings.length ? `${bookings.length} / ${bookingsTotalCount}` : bookings.length}
               </div>
               <div className="mt-1 text-xs text-slate-500">
                 {bookings.filter(b => b.status === 'confirmed').length} active · {bookings.filter(b => b.status === 'pending_approval').length} pending approval

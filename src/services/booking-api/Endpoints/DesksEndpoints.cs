@@ -16,14 +16,27 @@ public static class DesksEndpoints
 
         group.MapGet("/", async (
             DeskinationDbContext db,
+            HttpResponse response,
             string? locationId = null,
             string? floorId = null,
             string? zoneId = null,
             string? deskType = null,
             string? allocationType = null,
             string? status = null,
-            string? search = null) =>
+            string? search = null,
+            int? limit = null,
+            int? offset = null) =>
         {
+            if (!PaginationHelper.TryValidateLimitAndOffset(
+                    limit,
+                    offset,
+                    PaginationHelper.DefaultDesksLimit,
+                    out var effectiveLimit,
+                    out var effectiveOffset,
+                    out var paginationError))
+            {
+                return paginationError!;
+            }
             DeskType? parsedDeskType = null;
             if (!string.IsNullOrWhiteSpace(deskType))
             {
@@ -102,24 +115,53 @@ public static class DesksEndpoints
                 query = query.Where(d => d.Status == targetStatus);
             }
 
-            var desks = await query.ToListAsync();
+            query = query
+                .OrderBy(d => d.LocationId)
+                .ThenBy(d => d.FloorId)
+                .ThenBy(d => d.Code)
+                .ThenBy(d => d.Id);
+
+            int totalCount;
+            bool hasMore;
+            List<Desk> items;
 
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var term = search.Trim();
-                desks = desks.Where(d =>
+                // Equipment is stored as a JSON-converted column, so bound the SQL scan before matching Equipment in memory.
+                var candidates = await query.Take(PaginationHelper.MaxDeskSearchScanLimit).ToListAsync();
+                var matched = candidates.Where(d =>
                     d.Code.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                     d.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                     (d.DesignatedUserName?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
                     (d.DesignatedDepartment?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
                     d.Equipment.Any(eq => eq.Contains(term, StringComparison.OrdinalIgnoreCase))).ToList();
+
+                totalCount = matched.Count;
+                var paged = matched.Skip(effectiveOffset).Take(effectiveLimit + 1).ToList();
+                hasMore = paged.Count > effectiveLimit;
+                items = hasMore ? paged.GetRange(0, effectiveLimit) : paged;
+            }
+            else
+            {
+                totalCount = await query.CountAsync();
+
+                if (effectiveOffset > 0)
+                {
+                    query = query.Skip(effectiveOffset);
+                }
+
+                var rows = await query.Take(effectiveLimit + 1).ToListAsync();
+                hasMore = rows.Count > effectiveLimit;
+                items = hasMore ? rows.GetRange(0, effectiveLimit) : rows;
             }
 
-            return Results.Ok(desks);
+            PaginationHelper.ApplyPaginationHeaders(response, totalCount, hasMore);
+            return Results.Ok(items);
         })
         .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetDesks")
-        .WithSummary("Returns Desk[] inventory with optional location, floor, zone, type, allocation, status, and search filters.");
+        .WithSummary("Returns bounded Desk[] inventory with optional filters and pagination headers.");
 
         group.MapGet("/availability", async (
             ClaimsPrincipal principal,

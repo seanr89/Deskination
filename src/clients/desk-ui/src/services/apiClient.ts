@@ -42,6 +42,13 @@ export interface WorkspaceAnalyticsApiResponse {
   userStats?: UserStats | null;
 }
 
+export interface PaginatedResponse<T> {
+  items: T[];
+  totalCount: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly statusText: string;
@@ -102,14 +109,10 @@ export async function buildAuthHeaders(
   return headers;
 }
 
-/**
- * Executes an HTTP request against the Deskination booking-api service,
- * automatically injecting the Firebase Auth ID token in the Authorization header.
- */
-export async function apiRequest<T>(
+async function executeApiFetch(
   endpoint: string,
   options: ApiRequestOptions = {}
-): Promise<T> {
+): Promise<Response> {
   const {
     headers: customHeaders = {},
     requireAuth = false,
@@ -158,6 +161,19 @@ export async function apiRequest<T>(
     );
   }
 
+  return response;
+}
+
+/**
+ * Executes an HTTP request against the Deskination booking-api service,
+ * automatically injecting the Firebase Auth ID token in the Authorization header.
+ */
+export async function apiRequest<T>(
+  endpoint: string,
+  options: ApiRequestOptions = {}
+): Promise<T> {
+  const response = await executeApiFetch(endpoint, options);
+
   if (response.status === 204) {
     return undefined as T;
   }
@@ -165,14 +181,48 @@ export async function apiRequest<T>(
   return (await response.json()) as T;
 }
 
+async function apiRequestWithMeta<T>(
+  endpoint: string,
+  options: ApiRequestOptions = {}
+): Promise<PaginatedResponse<T>> {
+  const response = await executeApiFetch(endpoint, options);
+  const items = (await response.json()) as T[];
+  const headers = response.headers;
+
+  const rawTotal = headers?.get('X-Total-Count');
+  const parsedTotal = rawTotal !== null && rawTotal !== undefined ? Number.parseInt(rawTotal, 10) : NaN;
+  const totalCount = Number.isFinite(parsedTotal) && parsedTotal >= 0 ? parsedTotal : items.length;
+
+  const rawHasMore = headers?.get('X-Has-More');
+  const hasMore = rawHasMore?.trim().toLowerCase() === 'true';
+
+  const rawCursor = headers?.get('X-Next-Cursor');
+  const nextCursor = rawCursor && rawCursor.trim().length > 0 ? rawCursor.trim() : null;
+
+  return {
+    items,
+    totalCount,
+    hasMore,
+    nextCursor,
+  };
+}
+
 // --- Users Endpoints (/api/users) ---
 
-export function fetchUsers(params?: {
+export interface FetchUsersParams {
   search?: string;
   department?: string;
   role?: Role;
-}): Promise<User[]> {
-  return apiRequest<User[]>(`/api/users${buildQueryString(params)}`);
+  limit?: number;
+  offset?: number;
+}
+
+export function fetchUsers(params?: FetchUsersParams): Promise<User[]> {
+  return apiRequest<User[]>(`/api/users${buildQueryString(params as Record<string, string | number | undefined>)}`);
+}
+
+export function fetchUsersPage(params?: FetchUsersParams): Promise<PaginatedResponse<User>> {
+  return apiRequestWithMeta<User>(`/api/users${buildQueryString(params as Record<string, string | number | undefined>)}`);
 }
 
 export function fetchCurrentUser(): Promise<User> {
@@ -301,7 +351,7 @@ export function fetchLocationColleagues(
 
 // --- Desks Endpoints (/api/desks) ---
 
-export function fetchDesks(params?: {
+export interface FetchDesksParams {
   locationId?: string;
   floorId?: string;
   zoneId?: string;
@@ -309,8 +359,16 @@ export function fetchDesks(params?: {
   allocationType?: DeskAllocationType;
   status?: 'active' | 'maintenance';
   search?: string;
-}): Promise<Desk[]> {
-  return apiRequest<Desk[]>(`/api/desks${buildQueryString(params)}`);
+  limit?: number;
+  offset?: number;
+}
+
+export function fetchDesks(params?: FetchDesksParams): Promise<Desk[]> {
+  return apiRequest<Desk[]>(`/api/desks${buildQueryString(params as Record<string, string | number | undefined>)}`);
+}
+
+export function fetchDesksPage(params?: FetchDesksParams): Promise<PaginatedResponse<Desk>> {
+  return apiRequestWithMeta<Desk>(`/api/desks${buildQueryString(params as Record<string, string | number | undefined>)}`);
 }
 
 export function fetchDeskById(id: string): Promise<Desk> {
@@ -396,7 +454,7 @@ export function deleteDeskApi(id: string): Promise<void> {
 
 // --- Bookings Endpoints (/api/bookings) ---
 
-export function fetchBookings(params?: {
+export interface FetchBookingsParams {
   locationId?: string;
   floorId?: string;
   deskId?: string;
@@ -409,8 +467,15 @@ export function fetchBookings(params?: {
   search?: string;
   limit?: number;
   offset?: number;
-}): Promise<Booking[]> {
-  return apiRequest<Booking[]>(`/api/bookings${buildQueryString(params)}`);
+  cursor?: string;
+}
+
+export function fetchBookings(params?: FetchBookingsParams): Promise<Booking[]> {
+  return apiRequest<Booking[]>(`/api/bookings${buildQueryString(params as Record<string, string | number | undefined>)}`);
+}
+
+export function fetchBookingsPage(params?: FetchBookingsParams): Promise<PaginatedResponse<Booking>> {
+  return apiRequestWithMeta<Booking>(`/api/bookings${buildQueryString(params as Record<string, string | number | undefined>)}`);
 }
 
 export function fetchBookingById(id: string): Promise<Booking> {

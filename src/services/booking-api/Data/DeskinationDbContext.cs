@@ -94,6 +94,9 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
             b.HasIndex(bk => new { bk.UserId, bk.Date });
             b.HasIndex(bk => new { bk.LocationId, bk.Date });
             b.HasIndex(bk => bk.Date);
+            b.HasIndex(bk => new { bk.Date, bk.CreatedAt, bk.Id })
+                .IsDescending(true, true, true)
+                .HasDatabaseName("IX_Bookings_Date_CreatedAt_Id_Desc");
             b.Property(bk => bk.Slot).HasConversion<string>();
             b.Property(bk => bk.Status).HasConversion<string>();
         });

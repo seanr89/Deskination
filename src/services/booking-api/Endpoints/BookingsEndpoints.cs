@@ -17,6 +17,7 @@ public static class BookingsEndpoints
 
         group.MapGet("/", async (
             DeskinationDbContext db,
+            HttpResponse response,
             string? locationId = null,
             string? floorId = null,
             string? deskId = null,
@@ -28,16 +29,32 @@ public static class BookingsEndpoints
             string? slot = null,
             string? search = null,
             int? limit = null,
-            int? offset = null) =>
+            int? offset = null,
+            string? cursor = null) =>
         {
-            if (limit.HasValue && limit.Value <= 0)
+            if (!PaginationHelper.TryValidateLimitAndOffset(
+                    limit,
+                    offset,
+                    PaginationHelper.DefaultBookingsLimit,
+                    out var effectiveLimit,
+                    out var effectiveOffset,
+                    out var paginationError))
             {
-                return Results.BadRequest(new { message = "limit must be a positive integer." });
+                return paginationError!;
             }
 
-            if (offset.HasValue && offset.Value < 0)
+            PaginationHelper.BookingCursor? decodedCursor = null;
+            if (!string.IsNullOrWhiteSpace(cursor))
             {
-                return Results.BadRequest(new { message = "offset must be zero or a positive integer." });
+                if (effectiveOffset > 0)
+                {
+                    return Results.BadRequest(new { message = "cursor and offset cannot be used together." });
+                }
+
+                if (!PaginationHelper.TryDecodeBookingCursor(cursor, out decodedCursor))
+                {
+                    return Results.BadRequest(new { message = "Invalid pagination cursor." });
+                }
             }
             BookingStatus? parsedStatus = null;
             if (!string.IsNullOrWhiteSpace(status))
@@ -146,27 +163,45 @@ public static class BookingsEndpoints
                 }
             }
 
+            var totalCount = await query.CountAsync();
+
             query = query
                 .OrderByDescending(b => b.Date)
-                .ThenByDescending(b => b.CreatedAt);
+                .ThenByDescending(b => b.CreatedAt)
+                .ThenByDescending(b => b.Id);
 
-            if (offset is > 0)
+            if (decodedCursor is not null)
             {
-                query = query.Skip(offset.Value);
+                var cDate = decodedCursor.Date;
+                var cCreatedAt = decodedCursor.CreatedAt;
+                var cId = decodedCursor.Id;
+                query = query.Where(b =>
+                    string.Compare(b.Date, cDate) < 0 ||
+                    (b.Date == cDate && string.Compare(b.CreatedAt, cCreatedAt) < 0) ||
+                    (b.Date == cDate && b.CreatedAt == cCreatedAt && string.Compare(b.Id, cId) < 0));
+            }
+            else if (effectiveOffset > 0)
+            {
+                query = query.Skip(effectiveOffset);
             }
 
-            if (limit.HasValue)
+            var rows = await query.Take(effectiveLimit + 1).ToListAsync();
+            var hasMore = rows.Count > effectiveLimit;
+            var items = hasMore ? rows.GetRange(0, effectiveLimit) : rows;
+            string? nextCursor = null;
+            if (hasMore && items.Count > 0)
             {
-                var effectiveLimit = Math.Min(limit.Value, 1000);
-                query = query.Take(effectiveLimit);
+                var last = items[^1];
+                nextCursor = PaginationHelper.EncodeBookingCursor(
+                    new PaginationHelper.BookingCursor(last.Date, last.CreatedAt, last.Id));
             }
 
-            var bookings = await query.ToListAsync();
-            return Results.Ok(bookings);
+            PaginationHelper.ApplyPaginationHeaders(response, totalCount, hasMore, nextCursor);
+            return Results.Ok(items);
         })
         .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetBookings")
-        .WithSummary("Returns Booking[] records with optional query filters.");
+        .WithSummary("Returns bounded Booking[] records with optional query filters, keyset cursor pagination, and pagination headers.");
 
         group.MapGet("/{id}", async (string id, DeskinationDbContext db) =>
         {

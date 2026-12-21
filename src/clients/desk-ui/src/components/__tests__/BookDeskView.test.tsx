@@ -83,6 +83,10 @@ function createContextMock(overrides: Partial<ReturnType<typeof DeskBookingConte
     getLocationOccupancy: vi.fn(() => ({ total: 0, booked: 0, rate: 0 })),
     getColleaguesInOfficeToday: vi.fn(() => []),
     isHydrating: false,
+    bookingsTotalCount: 0,
+    bookingsHasMore: false,
+    isLoadingMoreBookings: false,
+    loadMoreBookings: vi.fn(async () => {}),
     apiError: null,
     clearApiError: vi.fn(),
     refreshWorkspace: vi.fn(async () => {}),
@@ -103,6 +107,10 @@ describe('BookDeskView', () => {
       createContextMock({
         locations: [],
         isHydrating: false,
+    bookingsTotalCount: 0,
+    bookingsHasMore: false,
+    isLoadingMoreBookings: false,
+    loadMoreBookings: vi.fn(async () => {}),
       })
     );
 

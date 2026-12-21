@@ -4,6 +4,7 @@ import {
   buildAuthHeaders,
   apiRequest,
   fetchUsers,
+  fetchUsersPage,
   fetchCurrentUser,
   upsertCurrentUser,
   createUserApi,
@@ -19,6 +20,7 @@ import {
   fetchLocationOccupancyRange,
   fetchLocationColleagues,
   fetchDesks,
+  fetchDesksPage,
   fetchDeskById,
   fetchDeskAvailability,
   fetchDesksAvailability,
@@ -29,6 +31,7 @@ import {
   batchUpdateDeskPositionsApi,
   deleteDeskApi,
   fetchBookings,
+  fetchBookingsPage,
   fetchBookingById,
   createBookingApi,
   updateBookingApi,
@@ -647,10 +650,70 @@ describe('apiClient', () => {
       );
     });
 
-    it('fetchBookings serializes numeric limit and offset query parameters', async () => {
-      await fetchBookings({ startDate: '2026-08-01', limit: 500, offset: 0 });
+    it('fetchBookings serializes numeric limit, offset, and cursor query parameters', async () => {
+      await fetchBookings({ startDate: '2026-08-01', limit: 500, offset: 0, cursor: 'abc_123' });
       expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringMatching(/\/api\/bookings\?startDate=2026-08-01&limit=500&offset=0$/),
+        expect.stringMatching(/\/api\/bookings\?startDate=2026-08-01&limit=500&offset=0&cursor=abc_123$/),
+        expect.any(Object)
+      );
+    });
+
+    it('fetchBookingsPage parses X-Total-Count, X-Has-More, and X-Next-Cursor headers', async () => {
+      const headers = new Headers({
+        'X-Total-Count': '245',
+        'X-Has-More': 'true',
+        'X-Next-Cursor': 'cur-page-2',
+      });
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers,
+        json: async () => [{ id: 'bkg-1' }],
+      });
+
+      const page = await fetchBookingsPage({ startDate: '2026-08-01', limit: 100 });
+      expect(page).toEqual({
+        items: [{ id: 'bkg-1' }],
+        totalCount: 245,
+        hasMore: true,
+        nextCursor: 'cur-page-2',
+      });
+    });
+
+    it('fetchUsersPage and fetchDesksPage fall back safely when pagination headers are missing', async () => {
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => [{ id: 'usr-1' }, { id: 'usr-2' }],
+      });
+      const usersPage = await fetchUsersPage({ limit: 50, offset: 0 });
+      expect(usersPage).toEqual({
+        items: [{ id: 'usr-1' }, { id: 'usr-2' }],
+        totalCount: 2,
+        hasMore: false,
+        nextCursor: null,
+      });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/users\?limit=50&offset=0$/),
+        expect.any(Object)
+      );
+
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'X-Total-Count': '10', 'X-Has-More': 'false' }),
+        json: async () => [{ id: 'desk-1' }],
+      });
+      const desksPage = await fetchDesksPage({ limit: 200, offset: 10 });
+      expect(desksPage).toEqual({
+        items: [{ id: 'desk-1' }],
+        totalCount: 10,
+        hasMore: false,
+        nextCursor: null,
+      });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/desks\?limit=200&offset=10$/),
         expect.any(Object)
       );
     });

@@ -117,6 +117,10 @@ namespace BookingApi.Data.Migrations
 
                     b.HasIndex("UserId", "Date");
 
+                    b.HasIndex("Date", "CreatedAt", "Id")
+                        .IsDescending()
+                        .HasDatabaseName("IX_Bookings_Date_CreatedAt_Id_Desc");
+
                     b.ToTable("Bookings");
                 });
 
