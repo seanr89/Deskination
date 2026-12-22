@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { useDeskBooking } from '../context/DeskBookingContext';
 import { Location, Desk, Booking, DeskType, Floor, DeskAllocationType } from '../types/deskBooking';
+import { SEARCH_DEBOUNCE_MS } from '../utils/searchUtils';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { 
   Building2, 
   MapPin, 
@@ -62,6 +64,7 @@ export const AdminConsole: React.FC = () => {
   
   // Bookings Filter State
   const [bkgSearchQuery, setBkgSearchQuery] = useState('');
+  const debouncedBkgSearchQuery = useDebouncedValue(bkgSearchQuery, SEARCH_DEBOUNCE_MS);
   const [bkgLocationFilter, setBkgLocationFilter] = useState('all');
   const [bkgStatusFilter, setBkgStatusFilter] = useState('all');
   const [bkgDateFilter, setBkgDateFilter] = useState('');
@@ -75,6 +78,7 @@ export const AdminConsole: React.FC = () => {
   const [deskFilterLoc, setDeskFilterLoc] = useState('all');
   const [deskFilterAllocation, setDeskFilterAllocation] = useState<'all' | 'unreserved' | 'designated' | 'requires_approval'>('all');
   const [deskSearchQuery, setDeskSearchQuery] = useState('');
+  const debouncedDeskSearchQuery = useDebouncedValue(deskSearchQuery, SEARCH_DEBOUNCE_MS);
 
   // Desk Form State
   const [showAddDeskModal, setShowAddDeskModal] = useState(false);
@@ -141,8 +145,8 @@ export const AdminConsole: React.FC = () => {
       if (bkgLocationFilter !== 'all' && b.locationId !== bkgLocationFilter) return false;
       if (bkgStatusFilter !== 'all' && b.status !== bkgStatusFilter) return false;
       if (bkgDateFilter && b.date !== bkgDateFilter) return false;
-      if (bkgSearchQuery.trim()) {
-        const q = bkgSearchQuery.toLowerCase();
+      if (debouncedBkgSearchQuery.trim()) {
+        const q = debouncedBkgSearchQuery.toLowerCase();
         const matchesUser = b.userName.toLowerCase().includes(q);
         const matchesDesk = b.deskCode.toLowerCase().includes(q);
         const matchesDept = b.userDepartment.toLowerCase().includes(q);
@@ -150,7 +154,7 @@ export const AdminConsole: React.FC = () => {
       }
       return true;
     }).sort((a, b) => b.date.localeCompare(a.date));
-  }, [bookings, bkgLocationFilter, bkgStatusFilter, bkgDateFilter, bkgSearchQuery]);
+  }, [bookings, bkgLocationFilter, bkgStatusFilter, bkgDateFilter, debouncedBkgSearchQuery]);
 
   // Filtered Desks for Inventory
   const filteredDesks = useMemo(() => {
@@ -164,8 +168,8 @@ export const AdminConsole: React.FC = () => {
         if (desk.allocationType !== 'requires_approval' && !desk.requiresApproval) return false;
       }
 
-      if (deskSearchQuery.trim()) {
-        const q = deskSearchQuery.toLowerCase();
+      if (debouncedDeskSearchQuery.trim()) {
+        const q = debouncedDeskSearchQuery.toLowerCase();
         const matchesCode = desk.code.toLowerCase().includes(q);
         const matchesName = desk.name.toLowerCase().includes(q);
         const matchesUser = desk.designatedUserName?.toLowerCase().includes(q) || false;
@@ -175,7 +179,7 @@ export const AdminConsole: React.FC = () => {
 
       return true;
     });
-  }, [desks, deskFilterLoc, deskFilterAllocation, deskSearchQuery]);
+  }, [desks, deskFilterLoc, deskFilterAllocation, debouncedDeskSearchQuery]);
 
   // Export CSV
   const handleExportCSV = () => {

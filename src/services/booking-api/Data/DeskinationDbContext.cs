@@ -34,17 +34,6 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
             v => JsonSerializer.Deserialize<List<Floor>>(JsonSerializer.Serialize(v, JsonOptions), JsonOptions) ?? new List<Floor>()
         );
 
-        var equipmentConverter = new ValueConverter<IReadOnlyList<string>, string>(
-            v => JsonSerializer.Serialize(v, JsonOptions),
-            v => JsonSerializer.Deserialize<List<string>>(v, JsonOptions) ?? new List<string>()
-        );
-
-        var equipmentComparer = new ValueComparer<IReadOnlyList<string>>(
-            (a, b) => JsonSerializer.Serialize(a, JsonOptions) == JsonSerializer.Serialize(b, JsonOptions),
-            v => JsonSerializer.Serialize(v, JsonOptions).GetHashCode(StringComparison.Ordinal),
-            v => JsonSerializer.Deserialize<List<string>>(JsonSerializer.Serialize(v, JsonOptions), JsonOptions) ?? new List<string>()
-        );
-
         var positionConverter = new ValueConverter<DeskPosition, string>(
             v => JsonSerializer.Serialize(v, JsonOptions),
             v => JsonSerializer.Deserialize<DeskPosition>(v, JsonOptions) ?? new DeskPosition(50, 50)
@@ -79,9 +68,6 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
             b.Property(d => d.DeskType).HasConversion<string>();
             b.Property(d => d.AllocationType).HasConversion<string>();
             b.Property(d => d.Status).HasConversion<string>();
-            b.Property(d => d.Equipment)
-                .HasConversion(equipmentConverter)
-                .Metadata.SetValueComparer(equipmentComparer);
             b.Property(d => d.Position)
                 .HasConversion(positionConverter)
                 .Metadata.SetValueComparer(positionComparer);
@@ -100,7 +86,20 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
             b.Property(bk => bk.Slot).HasConversion<string>();
             b.Property(bk => bk.Status).HasConversion<string>();
         });
+
+        if (Database.IsNpgsql())
+        {
+            var equipmentSearchMethod = typeof(DeskinationDbContext).GetMethod(
+                nameof(EquipmentSearchText),
+                [typeof(IReadOnlyList<string>)])!;
+
+            modelBuilder.HasDbFunction(equipmentSearchMethod)
+                .HasName("deskination_equipment_text");
+        }
     }
+
+    public static string EquipmentSearchText(IReadOnlyList<string> equipment) =>
+        string.Join('\n', equipment);
 }
 
 public static class BookingDomainRules

@@ -734,5 +734,43 @@ describe('apiClient', () => {
         expect.any(Object)
       );
     });
+
+    it('omits 1-character search terms and trims valid search terms across list endpoints', async () => {
+      await fetchUsers({ search: ' s ' });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/users$/),
+        expect.any(Object)
+      );
+
+      await fetchUsers({ search: '  sarah  ' });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/users\?search=sarah$/),
+        expect.any(Object)
+      );
+
+      await fetchDesks({ search: 'l' });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/desks$/),
+        expect.any(Object)
+      );
+
+      await fetchDesks({ search: '  LDN-401  ' });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/desks\?search=LDN-401$/),
+        expect.any(Object)
+      );
+
+      await fetchBookings({ search: 'x' });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/bookings$/),
+        expect.any(Object)
+      );
+
+      await fetchBookings({ search: '  elena  ' });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/bookings\?search=elena$/),
+        expect.any(Object)
+      );
+    });
   });
 });

@@ -3,6 +3,8 @@ import { useDeskBooking } from '../context/DeskBookingContext';
 import { Desk, SlotType, DeskType, Floor, DeskAllocationType } from '../types/deskBooking';
 import { getTodayIsoDate, formatIsoDate } from '../utils/dateUtils';
 import { hasAdminAccess } from '../utils/roleUtils';
+import { SEARCH_DEBOUNCE_MS } from '../utils/searchUtils';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { InteractiveFloorPlan } from './InteractiveFloorPlan';
 import { EditableFloorPlan } from './EditableFloorPlan';
 import { DeskAvailabilityCalendarView } from './DeskAvailabilityCalendarView';
@@ -59,6 +61,7 @@ export const BookDeskView: React.FC = () => {
   const [selectedAllocationFilter, setSelectedAllocationFilter] = useState<'all' | 'unreserved' | 'designated' | 'requires_approval'>('all');
   const [onlyAvailableFilter, setOnlyAvailableFilter] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, SEARCH_DEBOUNCE_MS);
 
   const toggleCalendarView = () => {
     if (viewMode === 'calendar') {
@@ -119,8 +122,8 @@ export const BookDeskView: React.FC = () => {
       }
 
       // Search query (code, name, designated user/dept, or equipment)
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
+      if (debouncedSearchQuery.trim()) {
+        const q = debouncedSearchQuery.toLowerCase();
         const matchesCode = desk.code.toLowerCase().includes(q);
         const matchesName = desk.name.toLowerCase().includes(q);
         const matchesDesigUser = desk.designatedUserName?.toLowerCase().includes(q) || false;
@@ -140,7 +143,7 @@ export const BookDeskView: React.FC = () => {
 
       return true;
     });
-  }, [floorDesks, selectedTypeFilter, selectedAllocationFilter, searchQuery, onlyAvailableFilter, selectedSlot, selectedDate, getDeskAvailability]);
+  }, [floorDesks, selectedTypeFilter, selectedAllocationFilter, debouncedSearchQuery, onlyAvailableFilter, selectedSlot, selectedDate, getDeskAvailability]);
 
   // Live occupancy stats
   const occupancy = getLocationOccupancy(activeLocationId, selectedDate);

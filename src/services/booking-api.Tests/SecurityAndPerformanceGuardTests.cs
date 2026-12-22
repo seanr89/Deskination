@@ -257,6 +257,35 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
         Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
     }
 
+    [Fact]
+    public void DesksListEndpoint_PushesSearchToSqlAndDoesNotScanInMemory()
+    {
+        var apiRoot = LocateBookingApiDirectory();
+        var desksFile = Path.Combine(apiRoot, "Endpoints", "DesksEndpoints.cs");
+        var paginationFile = Path.Combine(apiRoot, "Endpoints", "PaginationHelper.cs");
+
+        var desksContent = File.ReadAllText(desksFile);
+        var paginationContent = File.ReadAllText(paginationFile);
+
+        Assert.DoesNotContain("MaxDeskSearchScanLimit", desksContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("MaxDeskSearchScanLimit", paginationContent, StringComparison.Ordinal);
+
+        var mapGetIndex = desksContent.IndexOf("group.MapGet(\"/\"", StringComparison.Ordinal);
+        Assert.True(mapGetIndex >= 0, "DesksEndpoints.cs: missing collection MapGet(\"/\") handler.");
+
+        var nextMapIndex = desksContent.IndexOf("group.Map", mapGetIndex + 10, StringComparison.Ordinal);
+        var handlerBody = nextMapIndex > mapGetIndex
+            ? desksContent[mapGetIndex..nextMapIndex]
+            : desksContent[mapGetIndex..];
+
+        var takeIndex = handlerBody.IndexOf(".Take(", StringComparison.Ordinal);
+        var toListIndex = handlerBody.IndexOf(".ToListAsync(", StringComparison.Ordinal);
+
+        Assert.True(takeIndex >= 0, "DesksEndpoints.cs MapGet(\"/\") must bound results with .Take(...).");
+        Assert.True(toListIndex > takeIndex, "DesksEndpoints.cs MapGet(\"/\") must only call .ToListAsync() after .Take(...).");
+        Assert.DoesNotContain("StringComparison.OrdinalIgnoreCase", handlerBody, StringComparison.Ordinal);
+    }
+
     private static bool RequiresAdminPolicy(string pattern, IReadOnlyList<string> methods)
     {
         if (string.Equals(pattern, "/api/auth/admin-check", StringComparison.OrdinalIgnoreCase) ||

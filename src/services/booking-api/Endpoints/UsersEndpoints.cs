@@ -49,17 +49,8 @@ public static class UsersEndpoints
 
             if (!string.IsNullOrWhiteSpace(department))
             {
-                var deptTrimmed = department.Trim();
-                if (isNpgsql)
-                {
-                    var pattern = EscapeLikePattern(deptTrimmed);
-                    query = query.Where(u => EF.Functions.ILike(u.Department, pattern, "\\"));
-                }
-                else
-                {
-                    var deptLower = deptTrimmed.ToLowerInvariant();
-                    query = query.Where(u => u.Department.ToLower() == deptLower);
-                }
+                var deptLower = department.Trim().ToLowerInvariant();
+                query = query.Where(u => u.Department.ToLower() == deptLower);
             }
 
             if (parsedRole.HasValue)
@@ -73,12 +64,12 @@ public static class UsersEndpoints
                 var termTrimmed = search.Trim();
                 if (isNpgsql)
                 {
-                    var pattern = $"%{EscapeLikePattern(termTrimmed)}%";
+                    var pattern = SearchQueryHelper.BuildContainsLikePattern(termTrimmed);
                     query = query.Where(u =>
-                        EF.Functions.ILike(u.Name, pattern, "\\") ||
-                        EF.Functions.ILike(u.Email, pattern, "\\") ||
-                        EF.Functions.ILike(u.Department, pattern, "\\") ||
-                        EF.Functions.ILike(u.JobTitle, pattern, "\\"));
+                        EF.Functions.ILike(u.Name, pattern) ||
+                        EF.Functions.ILike(u.Email, pattern) ||
+                        EF.Functions.ILike(u.Department, pattern) ||
+                        EF.Functions.ILike(u.JobTitle, pattern));
                 }
                 else
                 {
@@ -346,10 +337,4 @@ public static class UsersEndpoints
             await db.SaveChangesAsync();
         }
     }
-
-    private static string EscapeLikePattern(string input) =>
-        input
-            .Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("%", "\\%", StringComparison.Ordinal)
-            .Replace("_", "\\_", StringComparison.Ordinal);
 }

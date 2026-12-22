@@ -115,46 +115,47 @@ public static class DesksEndpoints
                 query = query.Where(d => d.Status == targetStatus);
             }
 
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim();
+                if (db.Database.IsNpgsql())
+                {
+                    var pattern = SearchQueryHelper.BuildContainsLikePattern(term);
+                    query = query.Where(d =>
+                        EF.Functions.ILike(d.Code, pattern) ||
+                        EF.Functions.ILike(d.Name, pattern) ||
+                        (d.DesignatedUserName != null && EF.Functions.ILike(d.DesignatedUserName, pattern)) ||
+                        (d.DesignatedDepartment != null && EF.Functions.ILike(d.DesignatedDepartment, pattern)) ||
+                        EF.Functions.ILike(DeskinationDbContext.EquipmentSearchText(d.Equipment), pattern));
+                }
+                else
+                {
+                    var termLower = term.ToLowerInvariant();
+                    query = query.Where(d =>
+                        d.Code.ToLower().Contains(termLower) ||
+                        d.Name.ToLower().Contains(termLower) ||
+                        (d.DesignatedUserName != null && d.DesignatedUserName.ToLower().Contains(termLower)) ||
+                        (d.DesignatedDepartment != null && d.DesignatedDepartment.ToLower().Contains(termLower)) ||
+                        d.Equipment.Any(eq => eq.ToLower().Contains(termLower)));
+                }
+            }
+
+            var totalCount = await query.CountAsync();
+
             query = query
                 .OrderBy(d => d.LocationId)
                 .ThenBy(d => d.FloorId)
                 .ThenBy(d => d.Code)
                 .ThenBy(d => d.Id);
 
-            int totalCount;
-            bool hasMore;
-            List<Desk> items;
-
-            if (!string.IsNullOrWhiteSpace(search))
+            if (effectiveOffset > 0)
             {
-                var term = search.Trim();
-                // Equipment is stored as a JSON-converted column, so bound the SQL scan before matching Equipment in memory.
-                var candidates = await query.Take(PaginationHelper.MaxDeskSearchScanLimit).ToListAsync();
-                var matched = candidates.Where(d =>
-                    d.Code.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                    d.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                    (d.DesignatedUserName?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (d.DesignatedDepartment?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    d.Equipment.Any(eq => eq.Contains(term, StringComparison.OrdinalIgnoreCase))).ToList();
-
-                totalCount = matched.Count;
-                var paged = matched.Skip(effectiveOffset).Take(effectiveLimit + 1).ToList();
-                hasMore = paged.Count > effectiveLimit;
-                items = hasMore ? paged.GetRange(0, effectiveLimit) : paged;
+                query = query.Skip(effectiveOffset);
             }
-            else
-            {
-                totalCount = await query.CountAsync();
 
-                if (effectiveOffset > 0)
-                {
-                    query = query.Skip(effectiveOffset);
-                }
-
-                var rows = await query.Take(effectiveLimit + 1).ToListAsync();
-                hasMore = rows.Count > effectiveLimit;
-                items = hasMore ? rows.GetRange(0, effectiveLimit) : rows;
-            }
+            var rows = await query.Take(effectiveLimit + 1).ToListAsync();
+            var hasMore = rows.Count > effectiveLimit;
+            var items = hasMore ? rows.GetRange(0, effectiveLimit) : rows;
 
             PaginationHelper.ApplyPaginationHeaders(response, totalCount, hasMore);
             return Results.Ok(items);
