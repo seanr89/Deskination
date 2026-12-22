@@ -26,7 +26,11 @@ builder.Services.AddCors(options =>
     options.AddPolicy("DeskUiClient", policy =>
         policy.WithOrigins(allowedOrigins)
               .AllowAnyHeader()
-              .AllowAnyMethod());
+              .AllowAnyMethod()
+              .WithExposedHeaders(
+                  PaginationHelper.TotalCountHeader,
+                  PaginationHelper.HasMoreHeader,
+                  PaginationHelper.NextCursorHeader));
 });
 
 builder.Services.AddDeskinationDatabase(builder.Configuration);

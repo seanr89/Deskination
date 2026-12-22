@@ -134,6 +134,10 @@ function createDeskContextMock(
     getLocationOccupancy: vi.fn(),
     getColleaguesInOfficeToday: vi.fn(() => []),
     isHydrating: false,
+    bookingsTotalCount: 2,
+    bookingsHasMore: false,
+    isLoadingMoreBookings: false,
+    loadMoreBookings: vi.fn(async () => {}),
     apiError: null,
     clearApiError: vi.fn(),
     refreshWorkspace: vi.fn(async () => {}),
@@ -184,7 +188,7 @@ describe('AdminConsole', () => {
 
   it('renders empty state row and omits pending badge when bookings are empty', () => {
     mockedUseDeskBooking.mockReturnValue(
-      createDeskContextMock({ bookings: [] })
+      createDeskContextMock({ bookings: [], bookingsTotalCount: 0 })
     );
 
     const html = renderToStaticMarkup(<AdminConsole />);
@@ -192,5 +196,22 @@ describe('AdminConsole', () => {
     expect(html).toContain('Master Bookings (0)');
     expect(html).not.toContain('animate-pulse');
     expect(html).toContain('No bookings found for the selected criteria.');
+    expect(html).not.toContain('Load more bookings');
+  });
+
+  it('renders pagination summary and Load more bookings button when bookingsHasMore is true', () => {
+    mockedUseDeskBooking.mockReturnValue(
+      createDeskContextMock({
+        bookingsTotalCount: 750,
+        bookingsHasMore: true,
+        isLoadingMoreBookings: false,
+      })
+    );
+
+    const html = renderToStaticMarkup(<AdminConsole />);
+
+    expect(html).toContain('Showing ');
+    expect(html).toContain('750');
+    expect(html).toContain('Load more bookings');
   });
 });

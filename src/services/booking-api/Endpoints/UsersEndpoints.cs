@@ -16,10 +16,23 @@ public static class UsersEndpoints
 
         group.MapGet("/", async (
             DeskinationDbContext db,
+            HttpResponse response,
             string? search = null,
             string? department = null,
-            string? role = null) =>
+            string? role = null,
+            int? limit = null,
+            int? offset = null) =>
         {
+            if (!PaginationHelper.TryValidateLimitAndOffset(
+                    limit,
+                    offset,
+                    PaginationHelper.DefaultUsersLimit,
+                    out var effectiveLimit,
+                    out var effectiveOffset,
+                    out var paginationError))
+            {
+                return paginationError!;
+            }
             Role? parsedRole = null;
             if (!string.IsNullOrWhiteSpace(role))
             {
@@ -78,12 +91,27 @@ public static class UsersEndpoints
                 }
             }
 
-            var users = await query.ToListAsync();
-            return Results.Ok(users);
+            var totalCount = await query.CountAsync();
+
+            query = query
+                .OrderBy(u => u.Name)
+                .ThenBy(u => u.Id);
+
+            if (effectiveOffset > 0)
+            {
+                query = query.Skip(effectiveOffset);
+            }
+
+            var rows = await query.Take(effectiveLimit + 1).ToListAsync();
+            var hasMore = rows.Count > effectiveLimit;
+            var items = hasMore ? rows.GetRange(0, effectiveLimit) : rows;
+
+            PaginationHelper.ApplyPaginationHeaders(response, totalCount, hasMore);
+            return Results.Ok(items);
         })
         .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetUsers")
-        .WithSummary("Returns all workspace User records with optional search, department, and role filters.");
+        .WithSummary("Returns bounded workspace User records with optional search, department, role filters, and pagination headers.");
 
         group.MapGet("/me", async (
             ClaimsPrincipal principal,

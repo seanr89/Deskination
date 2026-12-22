@@ -59,6 +59,7 @@ public sealed class DatabaseMigrationsTests
         Assert.Contains("IX_Desks_LocationId_FloorId", script);
         Assert.Contains("IX_Bookings_DeskId_Date", script);
         Assert.Contains("IX_Bookings_UserId_Date", script);
+        Assert.Contains("IX_Bookings_Date_CreatedAt_Id_Desc", script);
     }
 
     [Fact]

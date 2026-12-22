@@ -6,15 +6,36 @@ import { getCurrentIdToken, subscribeToAuthChanges } from '../services/authServi
 import {
   ApiError,
   createUserApi,
-  fetchBookings,
-  fetchDesks,
+  fetchBookingsPage,
+  fetchDesksPage,
   fetchLocations,
-  fetchUsers,
+  fetchUsersPage,
   upsertCurrentUser,
+  type PaginatedResponse,
 } from '../services/apiClient';
 
 export const DEFAULT_BOOKINGS_LOOKBACK_DAYS = 90;
 export const DEFAULT_BOOKINGS_HYDRATION_LIMIT = 500;
+const COLLECTION_DRAIN_PAGE_SIZE = 500;
+const MAX_COLLECTION_DRAIN_PAGES = 10;
+
+async function drainOffsetPages<T>(
+  fetchPage: (params: { limit: number; offset: number }) => Promise<PaginatedResponse<T>>
+): Promise<T[]> {
+  const results: T[] = [];
+  let offset = 0;
+
+  for (let page = 0; page < MAX_COLLECTION_DRAIN_PAGES; page++) {
+    const response = await fetchPage({ limit: COLLECTION_DRAIN_PAGE_SIZE, offset });
+    results.push(...response.items);
+    if (!response.hasMore || response.items.length === 0) {
+      break;
+    }
+    offset += response.items.length;
+  }
+
+  return results;
+}
 
 export function getBookingsLookbackIsoDate(
   todayIso: string,
@@ -55,6 +76,11 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
   );
   const [desks, setDesks] = useState<Desk[]>(initialDesks);
   const [bookings, setBookings] = useState<Booking[]>(initialBookings);
+  const [bookingsTotalCount, setBookingsTotalCount] = useState<number>(initialBookings.length);
+  const [bookingsHasMore, setBookingsHasMore] = useState<boolean>(false);
+  const [bookingsNextCursor, setBookingsNextCursor] = useState<string | null>(null);
+  const [bookingsHydrationStartDate, setBookingsHydrationStartDate] = useState<string | undefined>(undefined);
+  const [isLoadingMoreBookings, setIsLoadingMoreBookings] = useState<boolean>(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIsoDate());
   const [selectedSlot, setSelectedSlot] = useState<SlotType>('full_day');
   const [isHydrating, setIsHydrating] = useState<boolean>(false);
@@ -111,11 +137,12 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
       setApiError(null);
       try {
         const startDate = getBookingsLookbackIsoDate(getTodayIsoDate());
-        const [remoteUsers, remoteLocations, remoteDesks, remoteBookings] = await Promise.all([
-          fetchUsers(),
+        setBookingsHydrationStartDate(startDate);
+        const [remoteUsers, remoteLocations, remoteDesks, remoteBookingsPage] = await Promise.all([
+          drainOffsetPages(fetchUsersPage),
           fetchLocations(),
-          fetchDesks(),
-          fetchBookings({
+          drainOffsetPages(fetchDesksPage),
+          fetchBookingsPage({
             startDate,
             limit: DEFAULT_BOOKINGS_HYDRATION_LIMIT,
           }),
@@ -124,7 +151,10 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
         setUsers(remoteUsers);
         setLocations(remoteLocations);
         setDesks(remoteDesks);
-        setBookings(remoteBookings);
+        setBookings(remoteBookingsPage.items);
+        setBookingsTotalCount(remoteBookingsPage.totalCount);
+        setBookingsHasMore(remoteBookingsPage.hasMore);
+        setBookingsNextCursor(remoteBookingsPage.nextCursor);
         bumpDataVersion();
 
         if (remoteLocations.length > 0) {
@@ -151,6 +181,37 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
     inFlightHydrationRef.current = task;
     return task;
   }, [bumpDataVersion]);
+
+  const loadMoreBookings = useCallback(async () => {
+    if (!bookingsHasMore || !bookingsNextCursor || isLoadingMoreBookings) {
+      return;
+    }
+
+    setIsLoadingMoreBookings(true);
+    try {
+      const nextPage = await fetchBookingsPage({
+        startDate: bookingsHydrationStartDate,
+        limit: DEFAULT_BOOKINGS_HYDRATION_LIMIT,
+        cursor: bookingsNextCursor,
+      });
+
+      setBookings(prev => {
+        const seen = new Set(prev.map(b => b.id));
+        const appended = nextPage.items.filter(b => !seen.has(b.id));
+        return appended.length > 0 ? [...prev, ...appended] : prev;
+      });
+      setBookingsTotalCount(nextPage.totalCount);
+      setBookingsHasMore(nextPage.hasMore);
+      setBookingsNextCursor(nextPage.nextCursor);
+      bumpDataVersion();
+    } catch (err) {
+      setApiError(
+        extractApiErrorMessage(err, 'Unable to load additional bookings from booking-api.')
+      );
+    } finally {
+      setIsLoadingMoreBookings(false);
+    }
+  }, [bookingsHasMore, bookingsNextCursor, bookingsHydrationStartDate, isLoadingMoreBookings, bumpDataVersion]);
 
   useEffect(() => {
     const unsubscribe = subscribeToAuthChanges(fbUser => {
@@ -257,6 +318,10 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
     setDesks,
     bookings,
     setBookings,
+    bookingsTotalCount,
+    bookingsHasMore,
+    isLoadingMoreBookings,
+    loadMoreBookings,
     selectedDate,
     setSelectedDate,
     selectedSlot,

@@ -95,6 +95,10 @@ export interface DeskBookingContextType {
 
   // Hydration & API status
   isHydrating: boolean;
+  bookingsTotalCount: number;
+  bookingsHasMore: boolean;
+  isLoadingMoreBookings: boolean;
+  loadMoreBookings: () => Promise<void>;
   apiError: string | null;
   clearApiError: () => void;
   refreshWorkspace: () => Promise<void>;

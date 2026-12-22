@@ -13,8 +13,9 @@ import {
   createBookingApi,
   approveBookingRequestApi,
   deleteDeskApi,
-  fetchBookings,
+  fetchBookingsPage,
   fetchWorkspaceAnalytics,
+  type PaginatedResponse,
 } from '../../services/apiClient';
 import type { Booking, Desk, Location, User } from '../../types/deskBooking';
 
@@ -58,9 +59,12 @@ vi.mock('../../services/apiClient', async importOriginal => {
   return {
     ...actual,
     fetchUsers: vi.fn(async () => []),
+    fetchUsersPage: vi.fn(async () => ({ items: [], totalCount: 0, hasMore: false, nextCursor: null })),
     fetchLocations: vi.fn(async () => []),
     fetchDesks: vi.fn(async () => []),
+    fetchDesksPage: vi.fn(async () => ({ items: [], totalCount: 0, hasMore: false, nextCursor: null })),
     fetchBookings: vi.fn(async () => []),
+    fetchBookingsPage: vi.fn(async () => ({ items: [], totalCount: 0, hasMore: false, nextCursor: null })),
     fetchDesksAvailability: vi.fn(async () => ({})),
     fetchLocationOccupancy: vi.fn(async () => ({ total: 0, booked: 0, rate: 0 })),
     fetchLocationOccupancyRange: vi.fn(async () => ({})),
@@ -370,10 +374,10 @@ describe('DeskBookingContext', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-11-15T12:00:00'));
 
-      let resolveBookings!: (value: Booking[]) => void;
-      vi.mocked(fetchBookings).mockImplementationOnce(
+      let resolveBookings!: (value: PaginatedResponse<Booking>) => void;
+      vi.mocked(fetchBookingsPage).mockImplementationOnce(
         () =>
-          new Promise<Booking[]>(resolve => {
+          new Promise<PaginatedResponse<Booking>>(resolve => {
             resolveBookings = resolve;
           })
       );
@@ -387,14 +391,54 @@ describe('DeskBookingContext', () => {
 
       const p1 = ctx.refreshWorkspace();
       const p2 = ctx.refreshWorkspace();
-      expect(fetchBookings).toHaveBeenCalledTimes(1);
-      expect(fetchBookings).toHaveBeenCalledWith({
+      expect(fetchBookingsPage).toHaveBeenCalledTimes(1);
+      expect(fetchBookingsPage).toHaveBeenCalledWith({
         startDate: '2026-08-17',
         limit: 500,
       });
 
-      resolveBookings([makeBooking()]);
+      resolveBookings({
+        items: [makeBooking({ id: 'bkg-page-1' })],
+        totalCount: 2,
+        hasMore: true,
+        nextCursor: 'cursor-page-2',
+      });
       await Promise.all([p1, p2]);
+
+      stateCursor = 0;
+      const hydratedCtx = renderProviderAndCapture({
+        initialCurrentUser: employeeUser,
+        initialLocations: [londonLocation],
+      });
+      expect(hydratedCtx.bookingsTotalCount).toBe(2);
+      expect(hydratedCtx.bookingsHasMore).toBe(true);
+
+      vi.mocked(fetchBookingsPage).mockResolvedValueOnce({
+        items: [
+          makeBooking({ id: 'bkg-page-1' }), // duplicate should be deduplicated
+          makeBooking({ id: 'bkg-page-2' }),
+        ],
+        totalCount: 2,
+        hasMore: false,
+        nextCursor: null,
+      });
+
+      await hydratedCtx.loadMoreBookings();
+
+      expect(fetchBookingsPage).toHaveBeenLastCalledWith({
+        startDate: '2026-08-17',
+        limit: 500,
+        cursor: 'cursor-page-2',
+      });
+
+      stateCursor = 0;
+      const afterLoadMoreCtx = renderProviderAndCapture({
+        initialCurrentUser: employeeUser,
+        initialLocations: [londonLocation],
+      });
+      expect(afterLoadMoreCtx.bookings.map(b => b.id)).toEqual(['bkg-page-1', 'bkg-page-2']);
+      expect(afterLoadMoreCtx.bookingsHasMore).toBe(false);
+      expect(afterLoadMoreCtx.bookingsTotalCount).toBe(2);
     });
   });
 

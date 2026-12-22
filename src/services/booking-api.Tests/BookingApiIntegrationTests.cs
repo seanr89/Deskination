@@ -1662,4 +1662,148 @@ public sealed class BookingApiIntegrationTests
         Assert.NotNull(action?.Booking);
         Assert.Equal(BookingStatus.Confirmed, action.Booking.Status);
     }
+
+    [Fact]
+    public async Task BookingsEndpoint_EnforcesDefaultLimit_KeysetCursorPagination_AndExposesHeaders()
+    {
+        using var factory = new TestWebApplicationFactory();
+        await factory.EnsureSeededAsync();
+        using var client = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+
+        // Seed enough bookings to exceed DefaultBookingsLimit (100) and verify strict deterministic ordering
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            var existingCount = await db.Bookings.CountAsync();
+            var needed = 105 - existingCount;
+            var seedDate = "2026-12-01";
+            var seedCreatedAt = "2026-11-20T12:00:00.0000000Z";
+            for (var i = 0; i < needed; i++)
+            {
+                db.Bookings.Add(new Booking(
+                    Id: $"bkg-page-{i:D3}",
+                    DeskId: "desk-ldn-401",
+                    DeskCode: "LDN-401",
+                    DeskName: "Desk 401",
+                    LocationId: "loc-london",
+                    LocationName: "London HQ",
+                    FloorId: "flr-ldn-4",
+                    FloorName: "Level 4",
+                    UserId: "usr-sarah",
+                    UserName: "Sarah Chen",
+                    UserEmail: "sarah.chen@acme-corp.internal",
+                    UserDepartment: "Platform Engineering",
+                    Date: seedDate,
+                    Slot: SlotType.Morning,
+                    Status: BookingStatus.Cancelled,
+                    CreatedAt: seedCreatedAt));
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        // 1. Omitting limit enforces DefaultBookingsLimit (100) and returns pagination headers
+        var defaultRes = await client.GetAsync("/api/bookings");
+        Assert.Equal(HttpStatusCode.OK, defaultRes.StatusCode);
+        var defaultItems = await defaultRes.Content.ReadFromJsonAsync<List<Booking>>(JsonOptions);
+        Assert.NotNull(defaultItems);
+        Assert.Equal(100, defaultItems.Count);
+        Assert.Equal("105", defaultRes.Headers.GetValues("X-Total-Count").Single());
+        Assert.Equal("true", defaultRes.Headers.GetValues("X-Has-More").Single());
+        var firstNextCursor = defaultRes.Headers.GetValues("X-Next-Cursor").Single();
+        Assert.False(string.IsNullOrWhiteSpace(firstNextCursor));
+
+        // 2. Follow cursor to get the remaining 5 items with zero duplicates
+        var secondRes = await client.GetAsync($"/api/bookings?cursor={Uri.EscapeDataString(firstNextCursor)}");
+        Assert.Equal(HttpStatusCode.OK, secondRes.StatusCode);
+        var secondItems = await secondRes.Content.ReadFromJsonAsync<List<Booking>>(JsonOptions);
+        Assert.NotNull(secondItems);
+        Assert.Equal(5, secondItems.Count);
+        Assert.Equal("105", secondRes.Headers.GetValues("X-Total-Count").Single());
+        Assert.Equal("false", secondRes.Headers.GetValues("X-Has-More").Single());
+        Assert.False(secondRes.Headers.Contains("X-Next-Cursor"));
+
+        var combinedIds = defaultItems.Concat(secondItems).Select(b => b.Id).ToList();
+        Assert.Equal(105, combinedIds.Count);
+        Assert.Equal(105, combinedIds.Distinct(StringComparer.Ordinal).Count());
+
+        // 3. Multi-page cursor walk with small limit verifies tie-breaker ordering on identical Date & CreatedAt
+        var walkedIds = new List<string>();
+        string? cursor = null;
+        do
+        {
+            var url = cursor is null
+                ? "/api/bookings?date=2026-12-01&limit=25"
+                : $"/api/bookings?date=2026-12-01&limit=25&cursor={Uri.EscapeDataString(cursor)}";
+            var pageRes = await client.GetAsync(url);
+            Assert.Equal(HttpStatusCode.OK, pageRes.StatusCode);
+            var pageItems = await pageRes.Content.ReadFromJsonAsync<List<Booking>>(JsonOptions);
+            Assert.NotNull(pageItems);
+            walkedIds.AddRange(pageItems.Select(b => b.Id));
+
+            var hasMore = pageRes.Headers.GetValues("X-Has-More").Single() == "true";
+            cursor = hasMore ? pageRes.Headers.GetValues("X-Next-Cursor").Single() : null;
+        }
+        while (cursor is not null);
+
+        Assert.Equal(walkedIds.Distinct(StringComparer.Ordinal).Count(), walkedIds.Count);
+        Assert.Equal(walkedIds.OrderByDescending(id => id, StringComparer.Ordinal).ToList(), walkedIds);
+
+        // 4. Reject invalid cursor, cursor+offset, limit<=0, and offset<0
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/bookings?cursor=not-valid-base64!!!")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/bookings?cursor={Uri.EscapeDataString(firstNextCursor)}&offset=1")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/bookings?limit=0")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/bookings?offset=-1")).StatusCode);
+
+        // 5. Clamps oversized limit to MaxPageSize (500)
+        var clampedRes = await client.GetAsync("/api/bookings?limit=9999");
+        Assert.Equal(HttpStatusCode.OK, clampedRes.StatusCode);
+        Assert.Equal("105", clampedRes.Headers.GetValues("X-Total-Count").Single());
+    }
+
+    [Fact]
+    public async Task UsersAndDesksEndpoints_SupportBoundedPaginationAndExposeCorsHeaders()
+    {
+        using var factory = new TestWebApplicationFactory();
+        await factory.EnsureSeededAsync();
+        using var client = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+
+        // Users pagination
+        var usersPage1Res = await client.GetAsync("/api/users?limit=2&offset=0");
+        Assert.Equal(HttpStatusCode.OK, usersPage1Res.StatusCode);
+        var usersPage1 = await usersPage1Res.Content.ReadFromJsonAsync<List<User>>(JsonOptions);
+        Assert.NotNull(usersPage1);
+        Assert.Equal(2, usersPage1.Count);
+        var totalUsers = int.Parse(usersPage1Res.Headers.GetValues("X-Total-Count").Single());
+        Assert.True(totalUsers > 2);
+        Assert.Equal("true", usersPage1Res.Headers.GetValues("X-Has-More").Single());
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/users?limit=0")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/users?offset=-1")).StatusCode);
+
+        // Desks pagination
+        var desksPage1Res = await client.GetAsync("/api/desks?limit=3&offset=0");
+        Assert.Equal(HttpStatusCode.OK, desksPage1Res.StatusCode);
+        var desksPage1 = await desksPage1Res.Content.ReadFromJsonAsync<List<Desk>>(JsonOptions);
+        Assert.NotNull(desksPage1);
+        Assert.Equal(3, desksPage1.Count);
+        var totalDesks = int.Parse(desksPage1Res.Headers.GetValues("X-Total-Count").Single());
+        Assert.True(totalDesks > 3);
+        Assert.Equal("true", desksPage1Res.Headers.GetValues("X-Has-More").Single());
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/desks?limit=0")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/desks?offset=-1")).StatusCode);
+
+        // CORS exposes pagination headers to allowed UI origin
+        using var corsReq = new HttpRequestMessage(HttpMethod.Get, "/api/bookings?limit=1");
+        corsReq.Headers.Add("Origin", "http://localhost:3000");
+        var corsRes = await client.SendAsync(corsReq);
+        Assert.Equal(HttpStatusCode.OK, corsRes.StatusCode);
+        var exposed = corsRes.Headers.GetValues("Access-Control-Expose-Headers").Single();
+        Assert.Contains("X-Total-Count", exposed);
+        Assert.Contains("X-Has-More", exposed);
+        Assert.Contains("X-Next-Cursor", exposed);
+    }
 }
