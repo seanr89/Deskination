@@ -171,20 +171,25 @@ public static class LocationsEndpoints
 
         group.MapDelete("/{id}", async (string id, DeskinationDbContext db) =>
         {
-            var existing = await db.Locations.FindAsync(id);
-            if (existing is null)
+            await using var tx = await db.Database.BeginTransactionAsync();
+
+            var exists = await db.Locations.AsNoTracking().AnyAsync(l => l.Id == id);
+            if (!exists)
             {
                 return Results.NotFound(new { message = $"Location '{id}' not found." });
             }
 
-            var desksToRemove = await db.Desks.Where(d => d.LocationId == id).ToListAsync();
-            var bookingsToRemove = await db.Bookings.Where(b => b.LocationId == id).ToListAsync();
+            await db.Bookings.Where(b => b.LocationId == id).ExecuteDeleteAsync();
+            await db.Desks.Where(d => d.LocationId == id).ExecuteDeleteAsync();
+            var deletedLocations = await db.Locations.Where(l => l.Id == id).ExecuteDeleteAsync();
 
-            db.Bookings.RemoveRange(bookingsToRemove);
-            db.Desks.RemoveRange(desksToRemove);
-            db.Locations.Remove(existing);
-            await db.SaveChangesAsync();
+            if (deletedLocations == 0)
+            {
+                await tx.RollbackAsync();
+                return Results.NotFound(new { message = $"Location '{id}' not found." });
+            }
 
+            await tx.CommitAsync();
             return Results.NoContent();
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)

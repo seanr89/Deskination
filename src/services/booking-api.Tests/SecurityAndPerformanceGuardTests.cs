@@ -286,6 +286,84 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
         Assert.DoesNotContain("StringComparison.OrdinalIgnoreCase", handlerBody, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void DeleteAndResetFlows_UseTransactionalExecuteDeleteWithoutRemoveRange()
+    {
+        var apiRoot = LocateBookingApiDirectory();
+        var endpointFiles = Directory.GetFiles(Path.Combine(apiRoot, "Endpoints"), "*.cs");
+        var seederFile = Path.Combine(apiRoot, "Data", "DeskinationSeeder.cs");
+
+        var violations = new List<string>();
+        foreach (var filePath in endpointFiles.Append(seederFile))
+        {
+            var content = File.ReadAllText(filePath);
+            if (content.Contains("RemoveRange(", StringComparison.Ordinal))
+            {
+                violations.Add($"{Path.GetFileName(filePath)}: must not use RemoveRange(...); use ExecuteDeleteAsync().");
+            }
+        }
+
+        var locationsBody = ExtractMapHandlerBody(
+            File.ReadAllText(Path.Combine(apiRoot, "Endpoints", "LocationsEndpoints.cs")),
+            "group.MapDelete(\"/{id}\"");
+        if (!locationsBody.Contains("BeginTransactionAsync(", StringComparison.Ordinal) ||
+            !locationsBody.Contains("ExecuteDeleteAsync(", StringComparison.Ordinal) ||
+            locationsBody.Contains("ToListAsync(", StringComparison.Ordinal))
+        {
+            violations.Add("LocationsEndpoints.cs DELETE /{id} must use BeginTransactionAsync() + ExecuteDeleteAsync() with no ToListAsync().");
+        }
+
+        var desksBody = ExtractMapHandlerBody(
+            File.ReadAllText(Path.Combine(apiRoot, "Endpoints", "DesksEndpoints.cs")),
+            "group.MapDelete(\"/{id}\"");
+        if (!desksBody.Contains("BeginTransactionAsync(", StringComparison.Ordinal) ||
+            !desksBody.Contains("ExecuteDeleteAsync(", StringComparison.Ordinal) ||
+            desksBody.Contains("ToListAsync(", StringComparison.Ordinal))
+        {
+            violations.Add("DesksEndpoints.cs DELETE /{id} must use BeginTransactionAsync() + ExecuteDeleteAsync() with no ToListAsync().");
+        }
+
+        var seederContent = File.ReadAllText(seederFile);
+        var resetStart = seederContent.IndexOf("ResetToDefaultsAsync(", StringComparison.Ordinal);
+        Assert.True(resetStart >= 0, "DeskinationSeeder.cs: missing ResetToDefaultsAsync.");
+        var resetBody = seederContent[resetStart..];
+
+        var firstExecuteDelete = resetBody.IndexOf("ExecuteDeleteAsync(", StringComparison.Ordinal);
+        var firstToList = resetBody.IndexOf("ToListAsync(", StringComparison.Ordinal);
+        if (!resetBody.Contains("BeginTransactionAsync(", StringComparison.Ordinal) ||
+            firstExecuteDelete < 0 ||
+            (firstToList >= 0 && firstToList < firstExecuteDelete))
+        {
+            violations.Add("DeskinationSeeder.cs ResetToDefaultsAsync must use BeginTransactionAsync() and ExecuteDeleteAsync() without ToListAsync() prior to deletion.");
+        }
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
+    public void DbContextValueComparers_DoNotUseJsonSerializer()
+    {
+        var apiRoot = LocateBookingApiDirectory();
+        var dbContextContent = File.ReadAllText(Path.Combine(apiRoot, "Data", "DeskinationDbContext.cs"));
+
+        var matches = Regex.Matches(dbContextContent, @"new\s+ValueComparer<[\s\S]*?\);\s*", RegexOptions.Multiline);
+        Assert.NotEmpty(matches);
+
+        foreach (Match match in matches)
+        {
+            Assert.DoesNotContain("JsonSerializer.", match.Value, StringComparison.Ordinal);
+        }
+    }
+
+    private static string ExtractMapHandlerBody(string fileContent, string mapSignature)
+    {
+        var start = fileContent.IndexOf(mapSignature, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"Missing handler '{mapSignature}'.");
+
+        var nextMap = fileContent.IndexOf("group.Map", start + mapSignature.Length, StringComparison.Ordinal);
+        return nextMap > start ? fileContent[start..nextMap] : fileContent[start..];
+    }
+
     private static bool RequiresAdminPolicy(string pattern, IReadOnlyList<string> methods)
     {
         if (string.Equals(pattern, "/api/auth/admin-check", StringComparison.OrdinalIgnoreCase) ||
