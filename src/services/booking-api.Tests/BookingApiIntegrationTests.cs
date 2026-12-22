@@ -1806,4 +1806,78 @@ public sealed class BookingApiIntegrationTests
         Assert.Contains("X-Has-More", exposed);
         Assert.Contains("X-Next-Cursor", exposed);
     }
+
+    [Fact]
+    public async Task GetDesks_SearchMatchesAllFieldsInSql_AndRespectsPaginationHeaders()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var client = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+
+        // Code (case-insensitive)
+        var byCode = await client.GetFromJsonAsync<List<Desk>>("/api/desks?search=ldn-401", JsonOptions);
+        Assert.NotNull(byCode);
+        Assert.Contains(byCode, d => d.Id == "desk-ldn-401");
+
+        // Name
+        var byName = await client.GetFromJsonAsync<List<Desk>>("/api/desks?search=focus%20pod%20alpha", JsonOptions);
+        Assert.NotNull(byName);
+        Assert.Contains(byName, d => d.Id == "desk-ldn-401");
+
+        // DesignatedUserName
+        var byDesignatedUser = await client.GetFromJsonAsync<List<Desk>>("/api/desks?search=sarah%20chen", JsonOptions);
+        Assert.NotNull(byDesignatedUser);
+        Assert.NotEmpty(byDesignatedUser);
+        Assert.All(byDesignatedUser, d => Assert.Contains("Sarah Chen", d.DesignatedUserName ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+
+        // DesignatedDepartment
+        var byDesignatedDept = await client.GetFromJsonAsync<List<Desk>>("/api/desks?search=executive%20%26%20legal", JsonOptions);
+        Assert.NotNull(byDesignatedDept);
+        Assert.NotEmpty(byDesignatedDept);
+        Assert.All(byDesignatedDept, d => Assert.Contains("Executive & Legal", d.DesignatedDepartment ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+
+        // Equipment with quotes and pagination
+        var equipPageRes = await client.GetAsync("/api/desks?search=27%22&limit=1&offset=0");
+        Assert.Equal(HttpStatusCode.OK, equipPageRes.StatusCode);
+        var equipPage = await equipPageRes.Content.ReadFromJsonAsync<List<Desk>>(JsonOptions);
+        Assert.NotNull(equipPage);
+        Assert.Single(equipPage);
+        var equipTotal = int.Parse(equipPageRes.Headers.GetValues("X-Total-Count").Single());
+        Assert.True(equipTotal > 1);
+        Assert.Equal("true", equipPageRes.Headers.GetValues("X-Has-More").Single());
+
+        // Unmatched search returns empty list with zero total
+        var unmatchedRes = await client.GetAsync("/api/desks?search=nonexistent-desk-xyz-999");
+        Assert.Equal(HttpStatusCode.OK, unmatchedRes.StatusCode);
+        var unmatched = await unmatchedRes.Content.ReadFromJsonAsync<List<Desk>>(JsonOptions);
+        Assert.NotNull(unmatched);
+        Assert.Empty(unmatched);
+        Assert.Equal("0", unmatchedRes.Headers.GetValues("X-Total-Count").Single());
+        Assert.Equal("false", unmatchedRes.Headers.GetValues("X-Has-More").Single());
+    }
+
+    [Fact]
+    public async Task GetUsers_DepartmentFilter_MatchesExactCaseInsensitiveOnly()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var client = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+
+        // Exact case-insensitive match succeeds
+        var exactMatches = await client.GetFromJsonAsync<List<User>>(
+            "/api/users?department=workplace%20operations",
+            JsonOptions);
+        Assert.NotNull(exactMatches);
+        var admin = Assert.Single(exactMatches);
+        Assert.Equal("usr-admin-elena", admin.Id);
+
+        // Partial substring must NOT match
+        var partialMatches = await client.GetFromJsonAsync<List<User>>(
+            "/api/users?department=Workplace",
+            JsonOptions);
+        Assert.NotNull(partialMatches);
+        Assert.Empty(partialMatches);
+    }
 }

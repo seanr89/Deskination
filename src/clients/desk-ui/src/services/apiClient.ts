@@ -1,4 +1,5 @@
 import { getCurrentIdToken } from './authService';
+import { normalizeServerSearchTerm } from '../utils/searchUtils';
 import type {
   Booking,
   BookingStatus,
@@ -75,6 +76,14 @@ const DEFAULT_API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL?.trim() ||
   import.meta.env.VITE_BOOKING_API_URL?.trim() ||
   'http://localhost:8080';
+
+function withNormalizedSearch<T extends { search?: string }>(params?: T): T | undefined {
+  if (!params) return undefined;
+  return {
+    ...params,
+    search: normalizeServerSearchTerm(params.search),
+  };
+}
 
 function buildQueryString(params?: Record<string, string | number | undefined>): string {
   if (!params) return '';
@@ -218,11 +227,11 @@ export interface FetchUsersParams {
 }
 
 export function fetchUsers(params?: FetchUsersParams): Promise<User[]> {
-  return apiRequest<User[]>(`/api/users${buildQueryString(params as Record<string, string | number | undefined>)}`);
+  return apiRequest<User[]>(`/api/users${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
 }
 
 export function fetchUsersPage(params?: FetchUsersParams): Promise<PaginatedResponse<User>> {
-  return apiRequestWithMeta<User>(`/api/users${buildQueryString(params as Record<string, string | number | undefined>)}`);
+  return apiRequestWithMeta<User>(`/api/users${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
 }
 
 export function fetchCurrentUser(): Promise<User> {
@@ -364,11 +373,11 @@ export interface FetchDesksParams {
 }
 
 export function fetchDesks(params?: FetchDesksParams): Promise<Desk[]> {
-  return apiRequest<Desk[]>(`/api/desks${buildQueryString(params as Record<string, string | number | undefined>)}`);
+  return apiRequest<Desk[]>(`/api/desks${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
 }
 
 export function fetchDesksPage(params?: FetchDesksParams): Promise<PaginatedResponse<Desk>> {
-  return apiRequestWithMeta<Desk>(`/api/desks${buildQueryString(params as Record<string, string | number | undefined>)}`);
+  return apiRequestWithMeta<Desk>(`/api/desks${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
 }
 
 export function fetchDeskById(id: string): Promise<Desk> {
@@ -471,11 +480,11 @@ export interface FetchBookingsParams {
 }
 
 export function fetchBookings(params?: FetchBookingsParams): Promise<Booking[]> {
-  return apiRequest<Booking[]>(`/api/bookings${buildQueryString(params as Record<string, string | number | undefined>)}`);
+  return apiRequest<Booking[]>(`/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
 }
 
 export function fetchBookingsPage(params?: FetchBookingsParams): Promise<PaginatedResponse<Booking>> {
-  return apiRequestWithMeta<Booking>(`/api/bookings${buildQueryString(params as Record<string, string | number | undefined>)}`);
+  return apiRequestWithMeta<Booking>(`/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
 }
 
 export function fetchBookingById(id: string): Promise<Booking> {

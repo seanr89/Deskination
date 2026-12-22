@@ -139,17 +139,13 @@ public static class BookingsEndpoints
                 var termTrimmed = search.Trim();
                 if (db.Database.IsNpgsql())
                 {
-                    var escaped = termTrimmed
-                        .Replace("\\", "\\\\", StringComparison.Ordinal)
-                        .Replace("%", "\\%", StringComparison.Ordinal)
-                        .Replace("_", "\\_", StringComparison.Ordinal);
-                    var pattern = $"%{escaped}%";
+                    var pattern = SearchQueryHelper.BuildContainsLikePattern(termTrimmed);
                     query = query.Where(b =>
-                        EF.Functions.ILike(b.UserName, pattern, "\\") ||
-                        EF.Functions.ILike(b.DeskCode, pattern, "\\") ||
-                        EF.Functions.ILike(b.UserDepartment, pattern, "\\") ||
-                        EF.Functions.ILike(b.LocationName, pattern, "\\") ||
-                        (b.ApprovalReason != null && EF.Functions.ILike(b.ApprovalReason, pattern, "\\")));
+                        EF.Functions.ILike(b.UserName, pattern) ||
+                        EF.Functions.ILike(b.DeskCode, pattern) ||
+                        EF.Functions.ILike(b.UserDepartment, pattern) ||
+                        EF.Functions.ILike(b.LocationName, pattern) ||
+                        (b.ApprovalReason != null && EF.Functions.ILike(b.ApprovalReason, pattern)));
                 }
                 else
                 {

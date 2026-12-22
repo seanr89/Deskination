@@ -1,21 +1,24 @@
 import React, { useState } from 'react';
 import { useDeskBooking } from '../context/DeskBookingContext';
+import { SEARCH_DEBOUNCE_MS } from '../utils/searchUtils';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { Search, MapPin, Building2, User as UserIcon, Monitor, Calendar } from 'lucide-react';
 
 export const OfficeDirectory: React.FC = () => {
   const { locations, desks, users, bookings, selectedDate } = useDeskBooking();
   const [tab, setTab] = useState<'colleagues' | 'desks'>('colleagues');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
 
   const filteredUsers = users.filter(u => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
+    if (!debouncedSearch.trim()) return true;
+    const q = debouncedSearch.toLowerCase();
     return u.name.toLowerCase().includes(q) || u.department.toLowerCase().includes(q) || u.jobTitle.toLowerCase().includes(q);
   });
 
   const filteredDesks = desks.filter(d => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
+    if (!debouncedSearch.trim()) return true;
+    const q = debouncedSearch.toLowerCase();
     return d.code.toLowerCase().includes(q) || d.name.toLowerCase().includes(q) || d.equipment.some(e => e.toLowerCase().includes(q));
   });
 

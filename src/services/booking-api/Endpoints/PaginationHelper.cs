@@ -11,7 +11,6 @@ public static class PaginationHelper
     public const int DefaultUsersLimit = 100;
     public const int DefaultDesksLimit = 200;
     public const int MaxPageSize = 500;
-    public const int MaxDeskSearchScanLimit = 2000;
 
     public const string TotalCountHeader = "X-Total-Count";
     public const string HasMoreHeader = "X-Has-More";

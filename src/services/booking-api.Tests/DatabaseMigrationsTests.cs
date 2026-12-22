@@ -1,4 +1,5 @@
 using BookingApi.Data;
+using BookingApi.Endpoints;
 using BookingApi.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -60,6 +61,62 @@ public sealed class DatabaseMigrationsTests
         Assert.Contains("IX_Bookings_DeskId_Date", script);
         Assert.Contains("IX_Bookings_UserId_Date", script);
         Assert.Contains("IX_Bookings_Date_CreatedAt_Id_Desc", script);
+        Assert.Contains("CREATE EXTENSION IF NOT EXISTS pg_trgm", script);
+        Assert.Contains("ALTER COLUMN \"Equipment\" TYPE text[]", script);
+        Assert.Contains("deskination_equipment_text", script);
+        Assert.Contains("IX_Users_Department_Lower", script);
+        Assert.Contains("IX_Desks_Equipment_Trgm", script);
+        Assert.Contains("IX_Desks_Code_Trgm", script);
+        Assert.Contains("IX_Bookings_UserName_Trgm", script);
+        Assert.Contains("IX_Bookings_ApprovalReason_Trgm", script);
+        Assert.Contains("IX_Users_Name_Trgm", script);
+    }
+
+    [Fact]
+    public void DeskinationDbContext_PostgreSqlSearchQueries_TranslateToIndexFriendlySql()
+    {
+        using var db = new DeskinationDbContextFactory().CreateDbContext([]);
+        var pattern = SearchQueryHelper.BuildContainsLikePattern("studio");
+        var deptLower = "workplace operations";
+
+        var desksSql = db.Desks.AsNoTracking()
+            .Where(d =>
+                EF.Functions.ILike(d.Code, pattern) ||
+                EF.Functions.ILike(d.Name, pattern) ||
+                (d.DesignatedUserName != null && EF.Functions.ILike(d.DesignatedUserName, pattern)) ||
+                (d.DesignatedDepartment != null && EF.Functions.ILike(d.DesignatedDepartment, pattern)) ||
+                EF.Functions.ILike(DeskinationDbContext.EquipmentSearchText(d.Equipment), pattern))
+            .ToQueryString();
+
+        Assert.Contains("ILIKE", desksSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("deskination_equipment_text(d.\"Equipment\") ILIKE", desksSql, StringComparison.OrdinalIgnoreCase);
+
+        var usersDeptSql = db.Users.AsNoTracking()
+            .Where(u => u.Department.ToLower() == deptLower)
+            .ToQueryString();
+
+        Assert.Contains("lower(u.\"Department\") =", usersDeptSql, StringComparison.OrdinalIgnoreCase);
+
+        var usersSearchSql = db.Users.AsNoTracking()
+            .Where(u =>
+                EF.Functions.ILike(u.Name, pattern) ||
+                EF.Functions.ILike(u.Email, pattern) ||
+                EF.Functions.ILike(u.Department, pattern) ||
+                EF.Functions.ILike(u.JobTitle, pattern))
+            .ToQueryString();
+
+        Assert.Contains("ILIKE", usersSearchSql, StringComparison.OrdinalIgnoreCase);
+
+        var bookingsSearchSql = db.Bookings.AsNoTracking()
+            .Where(b =>
+                EF.Functions.ILike(b.UserName, pattern) ||
+                EF.Functions.ILike(b.DeskCode, pattern) ||
+                EF.Functions.ILike(b.UserDepartment, pattern) ||
+                EF.Functions.ILike(b.LocationName, pattern) ||
+                (b.ApprovalReason != null && EF.Functions.ILike(b.ApprovalReason, pattern)))
+            .ToQueryString();
+
+        Assert.Contains("ILIKE", bookingsSearchSql, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
