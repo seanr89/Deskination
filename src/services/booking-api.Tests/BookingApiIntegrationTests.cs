@@ -745,6 +745,14 @@ public sealed class BookingApiIntegrationTests
             JsonOptions);
         Assert.NotNull(afterBookings);
         Assert.Empty(afterBookings);
+
+        // Unrelated desks and bookings remain intact
+        var otherDeskRes = await adminClient.GetAsync("/api/desks/desk-ldn-401");
+        Assert.Equal(HttpStatusCode.OK, otherDeskRes.StatusCode);
+
+        // Deleting a nonexistent desk returns 404
+        var missingRes = await adminClient.DeleteAsync("/api/desks/desk-does-not-exist");
+        Assert.Equal(HttpStatusCode.NotFound, missingRes.StatusCode);
     }
 
     [Fact]
@@ -1879,5 +1887,240 @@ public sealed class BookingApiIntegrationTests
             JsonOptions);
         Assert.NotNull(partialMatches);
         Assert.Empty(partialMatches);
+    }
+
+    [Fact]
+    public async Task DeleteLocation_CascadesDeletionToDesksAndBookings_AndLeavesOtherLocationsIntact()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        using (var setupScope = factory.Services.CreateScope())
+        {
+            var db = setupScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            var belfastDesk = await db.Desks.AsNoTracking().FirstAsync(d => d.LocationId == "loc-belfast");
+            db.Bookings.Add(new Booking(
+                Id: "bkg-belfast-keep",
+                DeskId: belfastDesk.Id,
+                DeskCode: belfastDesk.Code,
+                DeskName: belfastDesk.Name,
+                LocationId: "loc-belfast",
+                LocationName: "Belfast Hub",
+                FloorId: belfastDesk.FloorId,
+                FloorName: "Floor 2",
+                UserId: "usr-sarah",
+                UserName: "Sarah Chen",
+                UserEmail: "sarah.chen@acme-corp.internal",
+                UserDepartment: "Frontend Engineering",
+                Date: "2026-12-25",
+                Slot: SlotType.FullDay,
+                Status: BookingStatus.Confirmed,
+                CreatedAt: "2026-12-22T00:00:00.000Z"));
+            await db.SaveChangesAsync();
+        }
+
+        var londonDesksBefore = await adminClient.GetFromJsonAsync<List<Desk>>("/api/desks?locationId=loc-london", JsonOptions);
+        var londonBookingsBefore = await adminClient.GetFromJsonAsync<List<Booking>>("/api/bookings?locationId=loc-london", JsonOptions);
+        var belfastDesksBefore = await adminClient.GetFromJsonAsync<List<Desk>>("/api/desks?locationId=loc-belfast", JsonOptions);
+        var belfastBookingsBefore = await adminClient.GetFromJsonAsync<List<Booking>>("/api/bookings?locationId=loc-belfast", JsonOptions);
+
+        Assert.NotEmpty(londonDesksBefore!);
+        Assert.NotEmpty(londonBookingsBefore!);
+        Assert.NotEmpty(belfastDesksBefore!);
+        Assert.NotEmpty(belfastBookingsBefore!);
+
+        var deleteRes = await adminClient.DeleteAsync("/api/locations/loc-london");
+        Assert.Equal(HttpStatusCode.NoContent, deleteRes.StatusCode);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await adminClient.GetAsync("/api/locations/loc-london")).StatusCode);
+        Assert.Empty((await adminClient.GetFromJsonAsync<List<Desk>>("/api/desks?locationId=loc-london", JsonOptions))!);
+        Assert.Empty((await adminClient.GetFromJsonAsync<List<Booking>>("/api/bookings?locationId=loc-london", JsonOptions))!);
+
+        // Other locations, desks, and bookings remain intact
+        Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync("/api/locations/loc-belfast")).StatusCode);
+        Assert.Equal(belfastDesksBefore!.Count, (await adminClient.GetFromJsonAsync<List<Desk>>("/api/desks?locationId=loc-belfast", JsonOptions))!.Count);
+        Assert.Equal(belfastBookingsBefore!.Count, (await adminClient.GetFromJsonAsync<List<Booking>>("/api/bookings?locationId=loc-belfast", JsonOptions))!.Count);
+
+        // Deleting a nonexistent location returns 404
+        Assert.Equal(HttpStatusCode.NotFound, (await adminClient.DeleteAsync("/api/locations/loc-does-not-exist")).StatusCode);
+    }
+
+    [Fact]
+    public async Task DeleteLocation_RollsBackTransaction_WhenLocationDeleteFails()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        int expectedDesks;
+        int expectedBookings;
+        using (var setupScope = factory.Services.CreateScope())
+        {
+            var db = setupScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            expectedDesks = await db.Desks.CountAsync(d => d.LocationId == "loc-london");
+            expectedBookings = await db.Bookings.CountAsync(b => b.LocationId == "loc-london");
+            Assert.True(expectedDesks > 0);
+            Assert.True(expectedBookings > 0);
+
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE TEMP TRIGGER fail_loc_delete
+                BEFORE DELETE ON "Locations"
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated location delete failure');
+                END;
+                """);
+        }
+
+        try
+        {
+            var res = await adminClient.DeleteAsync("/api/locations/loc-london");
+            Assert.Equal(HttpStatusCode.InternalServerError, res.StatusCode);
+        }
+        finally
+        {
+            using var cleanupScope = factory.Services.CreateScope();
+            var db = cleanupScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER IF EXISTS fail_loc_delete;");
+        }
+
+        using var verifyScope = factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+        Assert.True(await verifyDb.Locations.AnyAsync(l => l.Id == "loc-london"));
+        Assert.Equal(expectedDesks, await verifyDb.Desks.CountAsync(d => d.LocationId == "loc-london"));
+        Assert.Equal(expectedBookings, await verifyDb.Bookings.CountAsync(b => b.LocationId == "loc-london"));
+    }
+
+    [Fact]
+    public async Task DeleteDesk_RollsBackTransaction_WhenDeskDeleteFails()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        int expectedBookings;
+        using (var setupScope = factory.Services.CreateScope())
+        {
+            var db = setupScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            expectedBookings = await db.Bookings.CountAsync(b => b.DeskId == "desk-ldn-404");
+            Assert.True(expectedBookings > 0);
+
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE TEMP TRIGGER fail_desk_delete
+                BEFORE DELETE ON "Desks"
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated desk delete failure');
+                END;
+                """);
+        }
+
+        try
+        {
+            var res = await adminClient.DeleteAsync("/api/desks/desk-ldn-404");
+            Assert.Equal(HttpStatusCode.InternalServerError, res.StatusCode);
+        }
+        finally
+        {
+            using var cleanupScope = factory.Services.CreateScope();
+            var db = cleanupScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER IF EXISTS fail_desk_delete;");
+        }
+
+        using var verifyScope = factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+        Assert.True(await verifyDb.Desks.AnyAsync(d => d.Id == "desk-ldn-404"));
+        Assert.Equal(expectedBookings, await verifyDb.Bookings.CountAsync(b => b.DeskId == "desk-ldn-404"));
+    }
+
+    [Fact]
+    public async Task ResetToDefaultsAsync_RollsBackTransaction_WhenReseedFails()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        await factory.EnsureSeededAsync();
+
+        var customUserId = "usr-custom-rollback-test";
+        var customDeskId = "desk-custom-rollback-test";
+        var customBookingId = "bkg-custom-rollback-test";
+
+        using (var setupScope = factory.Services.CreateScope())
+        {
+            var db = setupScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            db.Users.Add(new User(
+                Id: customUserId,
+                Name: "Rollback Tester",
+                Email: "rollback.tester@acme-corp.internal",
+                Role: Role.Employee,
+                Department: "QA",
+                JobTitle: "Engineer",
+                AvatarColor: "bg-slate-600"));
+            db.Desks.Add(new Desk(
+                Id: customDeskId,
+                Code: "RB-001",
+                Name: "Rollback Desk",
+                LocationId: "loc-london",
+                FloorId: "flr-ldn-4",
+                ZoneId: "zn-ldn-focus",
+                DeskType: DeskType.Standard,
+                AllocationType: DeskAllocationType.Unreserved,
+                DesignatedUserId: null,
+                DesignatedUserName: null,
+                DesignatedDepartment: null,
+                RequiresApproval: false,
+                Equipment: ["Single Monitor"],
+                Status: DeskStatus.Active,
+                Position: new DeskPosition(10, 10)));
+            db.Bookings.Add(new Booking(
+                Id: customBookingId,
+                DeskId: customDeskId,
+                DeskCode: "RB-001",
+                DeskName: "Rollback Desk",
+                LocationId: "loc-london",
+                LocationName: "London HQ",
+                FloorId: "flr-ldn-4",
+                FloorName: "Level 4",
+                UserId: customUserId,
+                UserName: "Rollback Tester",
+                UserEmail: "rollback.tester@acme-corp.internal",
+                UserDepartment: "QA",
+                Date: "2026-12-25",
+                Slot: SlotType.FullDay,
+                Status: BookingStatus.Confirmed,
+                CreatedAt: "2026-12-22T00:00:00.000Z"));
+            await db.SaveChangesAsync();
+
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE TEMP TRIGGER fail_bookings_reseed
+                BEFORE INSERT ON "Bookings"
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated reseed failure');
+                END;
+                """);
+        }
+
+        try
+        {
+            using var resetScope = factory.Services.CreateScope();
+            var db = resetScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            await Assert.ThrowsAsync<DbUpdateException>(() => DeskinationSeeder.ResetToDefaultsAsync(db));
+        }
+        finally
+        {
+            using var cleanupScope = factory.Services.CreateScope();
+            var db = cleanupScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER IF EXISTS fail_bookings_reseed;");
+        }
+
+        using var verifyScope = factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+        Assert.True(await verifyDb.Users.AnyAsync(u => u.Id == customUserId));
+        Assert.True(await verifyDb.Desks.AnyAsync(d => d.Id == customDeskId));
+        Assert.True(await verifyDb.Bookings.AnyAsync(b => b.Id == customBookingId));
+        Assert.Equal(DeskinationSeeder.InitialLocations.Count, await verifyDb.Locations.CountAsync());
     }
 }

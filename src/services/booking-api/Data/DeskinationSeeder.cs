@@ -1072,21 +1072,32 @@ public static class DeskinationSeeder
         DeskinationDbContext db,
         BootstrapOwnerOptions? ownerOptions = null)
     {
-        db.Bookings.RemoveRange(await db.Bookings.ToListAsync());
-        db.Desks.RemoveRange(await db.Desks.ToListAsync());
-        db.Locations.RemoveRange(await db.Locations.ToListAsync());
-        db.Users.RemoveRange(await db.Users.ToListAsync());
-        await db.SaveChangesAsync();
+        var ownsTransaction = db.Database.CurrentTransaction is null;
+        await using var tx = ownsTransaction
+            ? await db.Database.BeginTransactionAsync()
+            : null;
+
+        await db.Bookings.ExecuteDeleteAsync();
+        await db.Desks.ExecuteDeleteAsync();
+        await db.Locations.ExecuteDeleteAsync();
+        await db.Users.ExecuteDeleteAsync();
+        db.ChangeTracker.Clear();
 
         db.Users.AddRange(InitialUsers);
         db.Locations.AddRange(InitialLocations);
         db.Desks.AddRange(InitialDesks);
         db.Bookings.AddRange(InitialBookings);
         await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
 
         await EnsureBootstrapOwnerAsync(db, ownerOptions);
 
         var seededUsers = await db.Users.AsNoTracking().ToListAsync();
+
+        if (tx is not null)
+        {
+            await tx.CommitAsync();
+        }
 
         return new WorkspaceSnapshotResponse(
             Users: seededUsers,

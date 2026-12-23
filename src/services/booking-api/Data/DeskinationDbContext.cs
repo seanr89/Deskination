@@ -29,9 +29,9 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
         );
 
         var floorsComparer = new ValueComparer<IReadOnlyList<Floor>>(
-            (a, b) => JsonSerializer.Serialize(a, JsonOptions) == JsonSerializer.Serialize(b, JsonOptions),
-            v => JsonSerializer.Serialize(v, JsonOptions).GetHashCode(StringComparison.Ordinal),
-            v => JsonSerializer.Deserialize<List<Floor>>(JsonSerializer.Serialize(v, JsonOptions), JsonOptions) ?? new List<Floor>()
+            (a, b) => FloorValueComparison.AreFloorsEqual(a, b),
+            v => FloorValueComparison.GetFloorsHashCode(v),
+            v => FloorValueComparison.SnapshotFloors(v)
         );
 
         var positionConverter = new ValueConverter<DeskPosition, string>(

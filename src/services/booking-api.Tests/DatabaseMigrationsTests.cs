@@ -318,4 +318,80 @@ public sealed class DatabaseMigrationsTests
         var ex = Assert.Throws<InvalidOperationException>(() => services.AddDeskinationDatabase(configuration));
         Assert.Contains(providerSetting, ex.Message);
     }
+
+    [Fact]
+    public void FloorValueComparison_ComparesStructurallyHashesConsistentlyAndIsolatesSnapshots()
+    {
+        static List<Floor> CreateSampleFloors(IReadOnlyList<FloorElement>? elements) =>
+        [
+            new(
+                Id: "flr-1",
+                LocationId: "loc-1",
+                Name: "Level 1",
+                Level: 1,
+                Zones: [new Zone("zn-1", "flr-1", "Focus", "Z1", "Quiet zone")],
+                Elements: elements)
+        ];
+
+        var elementsA = new List<FloorElement>
+        {
+            new("el-1", "Boardroom", FloorElementType.Room, 10, 20, 30, 15, "BR-1")
+        };
+        var elementsB = new List<FloorElement>
+        {
+            new("el-1", "Boardroom", FloorElementType.Room, 10, 20, 30, 15, "BR-1")
+        };
+
+        var floorsA = CreateSampleFloors(elementsA);
+        var floorsB = CreateSampleFloors(elementsB);
+
+        // Structural equality and identical hash codes for distinct instances
+        Assert.True(FloorValueComparison.AreFloorsEqual(floorsA, floorsB));
+        Assert.Equal(
+            FloorValueComparison.GetFloorsHashCode(floorsA),
+            FloorValueComparison.GetFloorsHashCode(floorsB));
+
+        // Scalar difference
+        var renamed = new List<Floor> { floorsA[0] with { Name = "Level 1 Renamed" } };
+        Assert.False(FloorValueComparison.AreFloorsEqual(floorsA, renamed));
+
+        // Zone difference
+        var differentZone = new List<Floor>
+        {
+            floorsA[0] with { Zones = [new Zone("zn-1", "flr-1", "Collab", "Z1", "Team zone")] }
+        };
+        Assert.False(FloorValueComparison.AreFloorsEqual(floorsA, differentZone));
+
+        // Elements null vs empty list are treated as distinct (matching JSON semantics)
+        var nullElements = CreateSampleFloors(null);
+        var emptyElements = CreateSampleFloors([]);
+        Assert.False(FloorValueComparison.AreFloorsEqual(nullElements, emptyElements));
+        Assert.NotEqual(
+            FloorValueComparison.GetFloorsHashCode(nullElements),
+            FloorValueComparison.GetFloorsHashCode(emptyElements));
+
+        // Snapshot isolation when source outer/inner lists are mutated
+        var mutableZones = new List<Zone> { new("zn-1", "flr-1", "Focus", "Z1", "Quiet zone") };
+        var mutableElements = new List<FloorElement>
+        {
+            new("el-1", "Boardroom", FloorElementType.Room, 10, 20, 30, 15, "BR-1")
+        };
+        var source = new List<Floor>
+        {
+            new("flr-1", "loc-1", "Level 1", 1, mutableZones, mutableElements)
+        };
+
+        var snapshot = FloorValueComparison.SnapshotFloors(source);
+        Assert.True(FloorValueComparison.AreFloorsEqual(source, snapshot));
+
+        mutableElements.Add(new("el-2", "Kitchen", FloorElementType.Kitchen, 50, 50, 10, 10));
+        Assert.False(FloorValueComparison.AreFloorsEqual(source, snapshot));
+        Assert.Single(snapshot[0].Elements!);
+
+        mutableZones.Clear();
+        Assert.Single(snapshot[0].Zones);
+
+        source.Clear();
+        Assert.Single(snapshot);
+    }
 }

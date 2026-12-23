@@ -488,17 +488,24 @@ public static class DesksEndpoints
 
         group.MapDelete("/{id}", async (string id, DeskinationDbContext db) =>
         {
-            var existing = await db.Desks.FindAsync(id);
-            if (existing is null)
+            await using var tx = await db.Database.BeginTransactionAsync();
+
+            var exists = await db.Desks.AsNoTracking().AnyAsync(d => d.Id == id);
+            if (!exists)
             {
                 return Results.NotFound(new { message = $"Desk '{id}' not found." });
             }
 
-            var bookingsToRemove = await db.Bookings.Where(b => b.DeskId == id).ToListAsync();
-            db.Bookings.RemoveRange(bookingsToRemove);
-            db.Desks.Remove(existing);
-            await db.SaveChangesAsync();
+            await db.Bookings.Where(b => b.DeskId == id).ExecuteDeleteAsync();
+            var deletedDesks = await db.Desks.Where(d => d.Id == id).ExecuteDeleteAsync();
 
+            if (deletedDesks == 0)
+            {
+                await tx.RollbackAsync();
+                return Results.NotFound(new { message = $"Desk '{id}' not found." });
+            }
+
+            await tx.CommitAsync();
             return Results.NoContent();
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)
