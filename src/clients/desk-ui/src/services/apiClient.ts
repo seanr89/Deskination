@@ -17,10 +17,23 @@ import type {
   UserStats,
 } from '../types/deskBooking';
 
+export const DEFAULT_API_TIMEOUT_MS = 30_000;
+
 export interface ApiRequestOptions extends Omit<RequestInit, 'headers'> {
   headers?: Record<string, string>;
   requireAuth?: boolean;
   forceTokenRefresh?: boolean;
+  /** Optional request timeout in milliseconds. Defaults to DEFAULT_API_TIMEOUT_MS (30s). Set <= 0 to disable. */
+  timeoutMs?: number;
+}
+
+export type ApiCallOptions = Pick<ApiRequestOptions, 'signal' | 'timeoutMs'>;
+
+export function isAbortError(err: unknown): boolean {
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException) {
+    return err.name === 'AbortError';
+  }
+  return err instanceof Error && err.name === 'AbortError';
 }
 
 export interface BookingActionApiResponse {
@@ -118,6 +131,53 @@ export async function buildAuthHeaders(
   return headers;
 }
 
+function createRequestSignal(
+  callerSignal?: AbortSignal | null,
+  timeoutMs: number = DEFAULT_API_TIMEOUT_MS
+): { signal?: AbortSignal; cleanup: () => void } {
+  const hasTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
+  if (!callerSignal && !hasTimeout) {
+    return { signal: undefined, cleanup: () => {} };
+  }
+
+  const controller = new AbortController();
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+      return { signal: controller.signal, cleanup: () => {} };
+    }
+    callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+
+  if (hasTimeout) {
+    timeoutId = setTimeout(() => {
+      const timeoutError =
+        typeof DOMException !== 'undefined'
+          ? new DOMException(`Request timed out after ${timeoutMs}ms`, 'TimeoutError')
+          : Object.assign(new Error(`Request timed out after ${timeoutMs}ms`), { name: 'TimeoutError' });
+      controller.abort(timeoutError);
+    }, timeoutMs);
+  }
+
+  const cleanup = () => {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+      timeoutId = undefined;
+    }
+    if (callerSignal) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+    }
+  };
+
+  return { signal: controller.signal, cleanup };
+}
+
 async function executeApiFetch(
   endpoint: string,
   options: ApiRequestOptions = {}
@@ -126,6 +186,8 @@ async function executeApiFetch(
     headers: customHeaders = {},
     requireAuth = false,
     forceTokenRefresh = false,
+    timeoutMs = DEFAULT_API_TIMEOUT_MS,
+    signal: callerSignal,
     ...fetchOptions
   } = options;
 
@@ -139,38 +201,45 @@ async function executeApiFetch(
     ? endpoint
     : `${DEFAULT_API_BASE_URL.replace(/\/$/, '')}/${endpoint.replace(/^\//, '')}`;
 
-  const response = await fetch(url, {
-    ...fetchOptions,
-    headers,
-  });
+  const { signal, cleanup } = createRequestSignal(callerSignal, timeoutMs);
 
-  if (!response.ok) {
-    const errorBody = await response.text().catch(() => '');
-    let parsedBody: unknown = errorBody || undefined;
-    let serverMessage: string | undefined;
+  try {
+    const response = await fetch(url, {
+      ...fetchOptions,
+      headers,
+      signal,
+    });
 
-    if (errorBody) {
-      try {
-        const json = JSON.parse(errorBody) as { message?: unknown };
-        parsedBody = json;
-        if (typeof json.message === 'string' && json.message.trim()) {
-          serverMessage = json.message;
+    if (!response.ok) {
+      const errorBody = await response.text().catch(() => '');
+      let parsedBody: unknown = errorBody || undefined;
+      let serverMessage: string | undefined;
+
+      if (errorBody) {
+        try {
+          const json = JSON.parse(errorBody) as { message?: unknown };
+          parsedBody = json;
+          if (typeof json.message === 'string' && json.message.trim()) {
+            serverMessage = json.message;
+          }
+        } catch {
+          serverMessage = errorBody;
         }
-      } catch {
-        serverMessage = errorBody;
       }
+
+      throw new ApiError(
+        response.status,
+        response.statusText,
+        errorBody || undefined,
+        parsedBody,
+        serverMessage
+      );
     }
 
-    throw new ApiError(
-      response.status,
-      response.statusText,
-      errorBody || undefined,
-      parsedBody,
-      serverMessage
-    );
+    return response;
+  } finally {
+    cleanup();
   }
-
-  return response;
 }
 
 /**
@@ -226,12 +295,18 @@ export interface FetchUsersParams {
   offset?: number;
 }
 
-export function fetchUsers(params?: FetchUsersParams): Promise<User[]> {
-  return apiRequest<User[]>(`/api/users${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
+export function fetchUsers(params?: FetchUsersParams, options?: ApiCallOptions): Promise<User[]> {
+  return apiRequest<User[]>(
+    `/api/users${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
+    options
+  );
 }
 
-export function fetchUsersPage(params?: FetchUsersParams): Promise<PaginatedResponse<User>> {
-  return apiRequestWithMeta<User>(`/api/users${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
+export function fetchUsersPage(params?: FetchUsersParams, options?: ApiCallOptions): Promise<PaginatedResponse<User>> {
+  return apiRequestWithMeta<User>(
+    `/api/users${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
+    options
+  );
 }
 
 export function fetchCurrentUser(): Promise<User> {
@@ -283,8 +358,8 @@ export function fetchUserStats(
 
 // --- Locations Endpoints (/api/locations) ---
 
-export function fetchLocations(): Promise<Location[]> {
-  return apiRequest<Location[]>('/api/locations');
+export function fetchLocations(options?: ApiCallOptions): Promise<Location[]> {
+  return apiRequest<Location[]>('/api/locations', options);
 }
 
 export function fetchLocationById(id: string): Promise<Location> {
@@ -372,12 +447,18 @@ export interface FetchDesksParams {
   offset?: number;
 }
 
-export function fetchDesks(params?: FetchDesksParams): Promise<Desk[]> {
-  return apiRequest<Desk[]>(`/api/desks${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
+export function fetchDesks(params?: FetchDesksParams, options?: ApiCallOptions): Promise<Desk[]> {
+  return apiRequest<Desk[]>(
+    `/api/desks${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
+    options
+  );
 }
 
-export function fetchDesksPage(params?: FetchDesksParams): Promise<PaginatedResponse<Desk>> {
-  return apiRequestWithMeta<Desk>(`/api/desks${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
+export function fetchDesksPage(params?: FetchDesksParams, options?: ApiCallOptions): Promise<PaginatedResponse<Desk>> {
+  return apiRequestWithMeta<Desk>(
+    `/api/desks${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
+    options
+  );
 }
 
 export function fetchDeskById(id: string): Promise<Desk> {
@@ -479,12 +560,18 @@ export interface FetchBookingsParams {
   cursor?: string;
 }
 
-export function fetchBookings(params?: FetchBookingsParams): Promise<Booking[]> {
-  return apiRequest<Booking[]>(`/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
+export function fetchBookings(params?: FetchBookingsParams, options?: ApiCallOptions): Promise<Booking[]> {
+  return apiRequest<Booking[]>(
+    `/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
+    options
+  );
 }
 
-export function fetchBookingsPage(params?: FetchBookingsParams): Promise<PaginatedResponse<Booking>> {
-  return apiRequestWithMeta<Booking>(`/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`);
+export function fetchBookingsPage(params?: FetchBookingsParams, options?: ApiCallOptions): Promise<PaginatedResponse<Booking>> {
+  return apiRequestWithMeta<Booking>(
+    `/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
+    options
+  );
 }
 
 export function fetchBookingById(id: string): Promise<Booking> {
@@ -550,15 +637,19 @@ export function rejectBookingRequestApi(
 
 // --- Workspace Endpoints (/api/workspace) ---
 
-export function fetchWorkspaceAnalytics(params?: {
-  locationId?: string;
-  selectedDate?: string;
-  todayDate?: string;
-  advanceDays?: number;
-  userId?: string;
-}): Promise<WorkspaceAnalyticsApiResponse> {
+export function fetchWorkspaceAnalytics(
+  params?: {
+    locationId?: string;
+    selectedDate?: string;
+    todayDate?: string;
+    advanceDays?: number;
+    userId?: string;
+  },
+  options?: ApiCallOptions
+): Promise<WorkspaceAnalyticsApiResponse> {
   return apiRequest<WorkspaceAnalyticsApiResponse>(
-    `/api/workspace/analytics${buildQueryString(params)}`
+    `/api/workspace/analytics${buildQueryString(params)}`,
+    options
   );
 }
 

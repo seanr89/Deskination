@@ -10,6 +10,7 @@ import {
   fetchDesksPage,
   fetchLocations,
   fetchUsersPage,
+  isAbortError,
   upsertCurrentUser,
   type PaginatedResponse,
 } from '../services/apiClient';
@@ -20,12 +21,16 @@ const COLLECTION_DRAIN_PAGE_SIZE = 500;
 const MAX_COLLECTION_DRAIN_PAGES = 10;
 
 async function drainOffsetPages<T>(
-  fetchPage: (params: { limit: number; offset: number }) => Promise<PaginatedResponse<T>>
+  fetchPage: (params: { limit: number; offset: number }) => Promise<PaginatedResponse<T>>,
+  signal?: AbortSignal
 ): Promise<T[]> {
   const results: T[] = [];
   let offset = 0;
 
   for (let page = 0; page < MAX_COLLECTION_DRAIN_PAGES; page++) {
+    if (signal?.aborted) {
+      return results;
+    }
     const response = await fetchPage({ limit: COLLECTION_DRAIN_PAGE_SIZE, offset });
     results.push(...response.items);
     if (!response.hasMore || response.items.length === 0) {
@@ -88,6 +93,7 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
   const [dataVersion, setDataVersion] = useState<number>(0);
 
   const inFlightHydrationRef = useRef<Promise<void> | null>(null);
+  const hydrationAbortControllerRef = useRef<AbortController | null>(null);
   const lastHydratedUidRef = useRef<string | null>(null);
   const lastSyncedUserSignatureRef = useRef<string | null>(null);
 
@@ -132,6 +138,10 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
       return inFlightHydrationRef.current;
     }
 
+    const controller = new AbortController();
+    hydrationAbortControllerRef.current = controller;
+    const { signal } = controller;
+
     const task = (async () => {
       setIsHydrating(true);
       setApiError(null);
@@ -139,14 +149,21 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
         const startDate = getBookingsLookbackIsoDate(getTodayIsoDate());
         setBookingsHydrationStartDate(startDate);
         const [remoteUsers, remoteLocations, remoteDesks, remoteBookingsPage] = await Promise.all([
-          drainOffsetPages(fetchUsersPage),
-          fetchLocations(),
-          drainOffsetPages(fetchDesksPage),
-          fetchBookingsPage({
-            startDate,
-            limit: DEFAULT_BOOKINGS_HYDRATION_LIMIT,
-          }),
+          drainOffsetPages(params => fetchUsersPage(params, { signal }), signal),
+          fetchLocations({ signal }),
+          drainOffsetPages(params => fetchDesksPage(params, { signal }), signal),
+          fetchBookingsPage(
+            {
+              startDate,
+              limit: DEFAULT_BOOKINGS_HYDRATION_LIMIT,
+            },
+            { signal }
+          ),
         ]);
+
+        if (signal.aborted) {
+          return;
+        }
 
         setUsers(remoteUsers);
         setLocations(remoteLocations);
@@ -168,13 +185,20 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
           });
         }
       } catch (err) {
+        if (signal.aborted || isAbortError(err)) {
+          lastHydratedUidRef.current = null;
+          return;
+        }
         lastHydratedUidRef.current = null;
         setApiError(
           extractApiErrorMessage(err, 'Unable to load workspace data from booking-api.')
         );
       } finally {
-        setIsHydrating(false);
-        inFlightHydrationRef.current = null;
+        if (hydrationAbortControllerRef.current === controller) {
+          hydrationAbortControllerRef.current = null;
+          setIsHydrating(false);
+          inFlightHydrationRef.current = null;
+        }
       }
     })();
 
@@ -216,6 +240,7 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
   useEffect(() => {
     const unsubscribe = subscribeToAuthChanges(fbUser => {
       if (!fbUser) {
+        hydrationAbortControllerRef.current?.abort();
         lastHydratedUidRef.current = null;
         lastSyncedUserSignatureRef.current = null;
         return;
@@ -228,6 +253,7 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
     });
     return () => {
       unsubscribe();
+      hydrationAbortControllerRef.current?.abort();
     };
   }, [hydrateFromBackend]);
 

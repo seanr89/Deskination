@@ -29,10 +29,18 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
 
         builder.ConfigureTestServices(services =>
         {
-            services.RemoveAll<DbContextOptions<DeskinationDbContext>>();
-            services.RemoveAll<DbContextOptions>();
-            services.RemoveAll<DeskinationDbContext>();
-            services.RemoveAll<IDbContextOptionsConfiguration<DeskinationDbContext>>();
+            var dbContextRegistrations = services
+                .Where(d =>
+                    d.ServiceType == typeof(DbContextOptions) ||
+                    d.ServiceType == typeof(DeskinationDbContext) ||
+                    (d.ServiceType.IsGenericType &&
+                     d.ServiceType.GenericTypeArguments.Contains(typeof(DeskinationDbContext))))
+                .ToList();
+
+            foreach (var descriptor in dbContextRegistrations)
+            {
+                services.Remove(descriptor);
+            }
 
             services.AddSingleton(_ =>
             {

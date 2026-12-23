@@ -7,7 +7,7 @@ import {
 } from '../context/deskBookingTypes';
 import { getTodayIsoDate } from '../utils/dateUtils';
 import { getCurrentIdToken } from '../services/authService';
-import { fetchWorkspaceAnalytics } from '../services/apiClient';
+import { fetchWorkspaceAnalytics, isAbortError } from '../services/apiClient';
 
 export interface WorkspaceAnalyticsParams {
   currentLocationId: string;
@@ -37,11 +37,14 @@ export async function loadWorkspaceAnalyticsSnapshot(params: {
   advanceBookingDaysLimit: number;
   selectedDate: string;
   currentUserId: string;
+  signal?: AbortSignal;
 }): Promise<WorkspaceAnalyticsSnapshot | null> {
-  const token = await getCurrentIdToken();
-  if (!token) return null;
+  if (params.signal?.aborted) return null;
 
-  const { currentLocationId, advanceBookingDaysLimit, selectedDate, currentUserId } = params;
+  const token = await getCurrentIdToken();
+  if (!token || params.signal?.aborted) return null;
+
+  const { currentLocationId, advanceBookingDaysLimit, selectedDate, currentUserId, signal } = params;
   if (!currentLocationId && !currentUserId) {
     return {
       availabilityByKey: {},
@@ -52,13 +55,16 @@ export async function loadWorkspaceAnalyticsSnapshot(params: {
   }
 
   const todayIso = getTodayIsoDate();
-  const response = await fetchWorkspaceAnalytics({
+  const queryParams = {
     locationId: currentLocationId || undefined,
     selectedDate: selectedDate || undefined,
     todayDate: todayIso,
     advanceDays: Math.max(1, advanceBookingDaysLimit || 30),
     userId: currentUserId || undefined,
-  });
+  };
+  const response = signal
+    ? await fetchWorkspaceAnalytics(queryParams, { signal })
+    : await fetchWorkspaceAnalytics(queryParams);
 
   const availabilityByKey: Record<string, SlotAvailability> = {};
   const occupancyByKey: Record<string, LocationOccupancy> = {};
@@ -111,7 +117,7 @@ export function useWorkspaceAnalytics({
   useEffect(() => {
     if (!currentLocationId && !currentUserId) return;
 
-    let cancelled = false;
+    const controller = new AbortController();
     // Coalesce back-to-back state updates (e.g. initial hydration + user upsert) into one request
     const timerId = setTimeout(() => {
       void loadWorkspaceAnalyticsSnapshot({
@@ -119,22 +125,24 @@ export function useWorkspaceAnalytics({
         advanceBookingDaysLimit,
         selectedDate,
         currentUserId,
+        signal: controller.signal,
       })
         .then(snapshot => {
-          if (cancelled || !snapshot) return;
+          if (controller.signal.aborted || !snapshot) return;
           setAvailabilityByKey(prev => ({ ...prev, ...snapshot.availabilityByKey }));
           setOccupancyByKey(prev => ({ ...prev, ...snapshot.occupancyByKey }));
           setUserStatsByUserId(prev => ({ ...prev, ...snapshot.userStatsByUserId }));
           setColleaguesByKey(prev => ({ ...prev, ...snapshot.colleaguesByKey }));
         })
-        .catch(() => {
+        .catch(err => {
+          if (controller.signal.aborted || isAbortError(err)) return;
           // Primary API/hydration errors are surfaced via useWorkspaceData.apiError
         });
     }, 0);
 
     return () => {
-      cancelled = true;
       clearTimeout(timerId);
+      controller.abort();
     };
   }, [currentLocationId, advanceBookingDaysLimit, selectedDate, currentUserId, dataVersion]);
 

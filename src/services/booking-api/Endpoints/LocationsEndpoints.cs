@@ -14,25 +14,37 @@ public static class LocationsEndpoints
             .WithTags("Locations")
             .RequireAuthorization(AuthPolicies.EmployeeOrAdmin);
 
-        group.MapGet("/", async (DeskinationDbContext db) =>
+        group.MapGet("/", async (
+            HttpRequest request,
+            HttpResponse response,
+            DeskinationDbContext db,
+            CancellationToken cancellationToken) =>
         {
-            var locations = await db.Locations.AsNoTracking().ToListAsync();
-            return Results.Ok(locations);
+            var locations = await db.Locations
+                .AsNoTracking()
+                .OrderBy(l => l.Id)
+                .ToListAsync(cancellationToken);
+            return HttpCachingHelper.OkOrNotModified(request, response, locations);
         })
         .WithName("GetLocations")
         .WithSummary("Returns all Location hubs including nested floors, zones, and architectural floor elements.");
 
-        group.MapGet("/{id}", async (string id, DeskinationDbContext db) =>
+        group.MapGet("/{id}", async (
+            string id,
+            HttpRequest request,
+            HttpResponse response,
+            DeskinationDbContext db,
+            CancellationToken cancellationToken) =>
         {
-            var location = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == id);
+            var location = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == id, cancellationToken);
             return location is not null
-                ? Results.Ok(location)
+                ? HttpCachingHelper.OkOrNotModified(request, response, location)
                 : Results.NotFound(new { message = $"Location '{id}' not found." });
         })
         .WithName("GetLocationById")
         .WithSummary("Returns a single Location by ID.");
 
-        group.MapPost("/", async (CreateLocationRequest request, DeskinationDbContext db) =>
+        group.MapPost("/", async (CreateLocationRequest request, DeskinationDbContext db, CancellationToken cancellationToken) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.City))
             {
@@ -115,7 +127,7 @@ public static class LocationsEndpoints
             );
 
             db.Locations.Add(created);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
 
             return Results.Created($"/api/locations/{created.Id}", created);
         })
@@ -123,11 +135,11 @@ public static class LocationsEndpoints
         .WithName("CreateLocation")
         .WithSummary("Creates a new workplace Location hub.");
 
-        group.MapPut("/{id}", async (string id, Location updated, DeskinationDbContext db) =>
+        group.MapPut("/{id}", async (string id, Location updated, DeskinationDbContext db, CancellationToken cancellationToken) =>
         {
-            await using var tx = await db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-            var existing = await db.Locations.FindAsync(id);
+            var existing = await db.Locations.FindAsync([id], cancellationToken);
             if (existing is null)
             {
                 return Results.NotFound(new { message = $"Location '{id}' not found." });
@@ -136,14 +148,15 @@ public static class LocationsEndpoints
             var normalized = updated with { Id = id };
             db.Entry(existing).State = EntityState.Detached;
             db.Locations.Update(normalized);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
 
             if (!string.Equals(existing.Name, normalized.Name, StringComparison.Ordinal))
             {
                 await db.Bookings
                     .Where(b => b.LocationId == id)
                     .ExecuteUpdateAsync(setters => setters
-                        .SetProperty(b => b.LocationName, normalized.Name));
+                        .SetProperty(b => b.LocationName, normalized.Name),
+                        cancellationToken);
             }
 
             var previousFloorNames = existing.Floors.ToDictionary(f => f.Id, f => f.Name, StringComparer.Ordinal);
@@ -157,11 +170,12 @@ public static class LocationsEndpoints
                     await db.Bookings
                         .Where(b => b.LocationId == id && b.FloorId == floorId)
                         .ExecuteUpdateAsync(setters => setters
-                            .SetProperty(b => b.FloorName, floorName));
+                            .SetProperty(b => b.FloorName, floorName),
+                            cancellationToken);
                 }
             }
 
-            await tx.CommitAsync();
+            await tx.CommitAsync(cancellationToken);
 
             return Results.Ok(normalized);
         })
@@ -169,27 +183,27 @@ public static class LocationsEndpoints
         .WithName("UpdateLocation")
         .WithSummary("Updates an existing workplace Location.");
 
-        group.MapDelete("/{id}", async (string id, DeskinationDbContext db) =>
+        group.MapDelete("/{id}", async (string id, DeskinationDbContext db, CancellationToken cancellationToken) =>
         {
-            await using var tx = await db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-            var exists = await db.Locations.AsNoTracking().AnyAsync(l => l.Id == id);
+            var exists = await db.Locations.AsNoTracking().AnyAsync(l => l.Id == id, cancellationToken);
             if (!exists)
             {
                 return Results.NotFound(new { message = $"Location '{id}' not found." });
             }
 
-            await db.Bookings.Where(b => b.LocationId == id).ExecuteDeleteAsync();
-            await db.Desks.Where(d => d.LocationId == id).ExecuteDeleteAsync();
-            var deletedLocations = await db.Locations.Where(l => l.Id == id).ExecuteDeleteAsync();
+            await db.Bookings.Where(b => b.LocationId == id).ExecuteDeleteAsync(cancellationToken);
+            await db.Desks.Where(d => d.LocationId == id).ExecuteDeleteAsync(cancellationToken);
+            var deletedLocations = await db.Locations.Where(l => l.Id == id).ExecuteDeleteAsync(cancellationToken);
 
             if (deletedLocations == 0)
             {
-                await tx.RollbackAsync();
+                await tx.RollbackAsync(cancellationToken);
                 return Results.NotFound(new { message = $"Location '{id}' not found." });
             }
 
-            await tx.CommitAsync();
+            await tx.CommitAsync(cancellationToken);
             return Results.NoContent();
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)
@@ -200,9 +214,10 @@ public static class LocationsEndpoints
             string locationId,
             string floorId,
             UpdateFloorElementsRequest request,
-            DeskinationDbContext db) =>
+            DeskinationDbContext db,
+            CancellationToken cancellationToken) =>
         {
-            var existing = await db.Locations.FindAsync(locationId);
+            var existing = await db.Locations.FindAsync([locationId], cancellationToken);
             if (existing is null)
             {
                 return Results.NotFound(new { message = $"Location '{locationId}' not found." });
@@ -222,7 +237,7 @@ public static class LocationsEndpoints
             var updatedLocation = existing with { Floors = updatedFloors };
             db.Entry(existing).State = EntityState.Detached;
             db.Locations.Update(updatedLocation);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
 
             return Results.Ok(updatedFloor);
         })
@@ -230,7 +245,7 @@ public static class LocationsEndpoints
         .WithName("UpdateFloorElements")
         .WithSummary("Updates the architectural FloorElement[] array on a specific floor.");
 
-        group.MapGet("/{id}/occupancy", async (string id, string? date, DeskinationDbContext db) =>
+        group.MapGet("/{id}/occupancy", async (string id, string? date, DeskinationDbContext db, CancellationToken cancellationToken) =>
         {
             var targetDate = string.IsNullOrWhiteSpace(date)
                 ? BookingDomainRules.GetTodayUtcDateString()
@@ -238,7 +253,7 @@ public static class LocationsEndpoints
 
             var activeDesksCount = await db.Desks
                 .AsNoTracking()
-                .CountAsync(d => d.LocationId == id && d.Status == DeskStatus.Active);
+                .CountAsync(d => d.LocationId == id && d.Status == DeskStatus.Active, cancellationToken);
 
             if (activeDesksCount == 0)
             {
@@ -254,7 +269,7 @@ public static class LocationsEndpoints
                     b.Status != BookingStatus.Rejected)
                 .Select(b => b.DeskId)
                 .Distinct()
-                .CountAsync();
+                .CountAsync(cancellationToken);
 
             var rate = (int)Math.Round((double)bookedDeskIds / activeDesksCount * 100);
             return Results.Ok(new LocationOccupancyResponse(Total: activeDesksCount, Booked: bookedDeskIds, Rate: rate));
@@ -266,7 +281,8 @@ public static class LocationsEndpoints
             string id,
             string startDate,
             string endDate,
-            DeskinationDbContext db) =>
+            DeskinationDbContext db,
+            CancellationToken cancellationToken) =>
         {
             if (!DateOnly.TryParseExact(startDate?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start) ||
                 !DateOnly.TryParseExact(endDate?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end))
@@ -290,7 +306,7 @@ public static class LocationsEndpoints
 
             var activeDesksCount = await db.Desks
                 .AsNoTracking()
-                .CountAsync(d => d.LocationId == id && d.Status == DeskStatus.Active);
+                .CountAsync(d => d.LocationId == id && d.Status == DeskStatus.Active, cancellationToken);
 
             var result = new Dictionary<string, LocationOccupancyResponse>(daySpan, StringComparer.Ordinal);
             if (activeDesksCount == 0)
@@ -313,7 +329,7 @@ public static class LocationsEndpoints
                     b.Status != BookingStatus.Cancelled &&
                     b.Status != BookingStatus.Rejected)
                 .Select(b => new { b.Date, b.DeskId })
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
 
             var bookedCountByDate = activeBookingPairs
                 .GroupBy(x => x.Date, StringComparer.Ordinal)
@@ -335,7 +351,7 @@ public static class LocationsEndpoints
         .WithName("GetLocationOccupancyRange")
         .WithSummary("Returns daily desk occupancy metrics for a location across a YYYY-MM-DD date range.");
 
-        group.MapGet("/{id}/colleagues", async (string id, string? date, DeskinationDbContext db) =>
+        group.MapGet("/{id}/colleagues", async (string id, string? date, DeskinationDbContext db, CancellationToken cancellationToken) =>
         {
             var targetDate = string.IsNullOrWhiteSpace(date)
                 ? BookingDomainRules.GetTodayUtcDateString()
@@ -348,7 +364,7 @@ public static class LocationsEndpoints
                     b.Date == targetDate &&
                     b.Status != BookingStatus.Cancelled &&
                     b.Status != BookingStatus.Rejected)
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
 
             return Results.Ok(colleaguesBookings);
         })

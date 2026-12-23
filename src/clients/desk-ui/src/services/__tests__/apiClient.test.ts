@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   ApiError,
+  DEFAULT_API_TIMEOUT_MS,
+  isAbortError,
   buildAuthHeaders,
   apiRequest,
   fetchUsers,
@@ -771,6 +773,79 @@ describe('apiClient', () => {
         expect.stringMatching(/\/api\/bookings\?search=elena$/),
         expect.any(Object)
       );
+    });
+  });
+
+  describe('AbortController and timeout support', () => {
+    it('aborts the in-flight fetch signal when the caller AbortController aborts', async () => {
+      mockedGetCurrentIdToken.mockResolvedValue('jwt-abc');
+      let capturedSignal: AbortSignal | undefined;
+
+      fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+        capturedSignal = init?.signal ?? undefined;
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        });
+      });
+
+      const controller = new AbortController();
+      const pending = fetchWorkspaceAnalytics(
+        { locationId: 'loc-london', selectedDate: '2026-11-15' },
+        { signal: controller.signal }
+      );
+
+      // Allow buildAuthHeaders microtask to resolve and invoke fetch
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(capturedSignal).toBeDefined();
+      expect(capturedSignal?.aborted).toBe(false);
+
+      controller.abort();
+      expect(capturedSignal?.aborted).toBe(true);
+
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    });
+
+    it('aborts in-flight requests when timeoutMs elapses', async () => {
+      vi.useFakeTimers();
+      try {
+        mockedGetCurrentIdToken.mockResolvedValue('jwt-abc');
+        let capturedSignal: AbortSignal | undefined;
+
+        fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+          capturedSignal = init?.signal ?? undefined;
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(init.signal?.reason ?? new DOMException('Timed out', 'TimeoutError'));
+            });
+          });
+        });
+
+        const pending = apiRequest('/api/locations', { timeoutMs: 250 });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(capturedSignal?.aborted).toBe(false);
+        vi.advanceTimersByTime(250);
+        expect(capturedSignal?.aborted).toBe(true);
+
+        await expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('identifies AbortError instances via isAbortError and exports a sensible default timeout', () => {
+      expect(DEFAULT_API_TIMEOUT_MS).toBeGreaterThanOrEqual(15_000);
+      expect(isAbortError(new DOMException('The operation was aborted.', 'AbortError'))).toBe(true);
+      const customAbort = new Error('aborted');
+      customAbort.name = 'AbortError';
+      expect(isAbortError(customAbort)).toBe(true);
+      expect(isAbortError(new Error('network failure'))).toBe(false);
+      expect(isAbortError(null)).toBe(false);
     });
   });
 });

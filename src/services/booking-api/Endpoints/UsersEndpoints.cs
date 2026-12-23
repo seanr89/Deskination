@@ -17,6 +17,7 @@ public static class UsersEndpoints
         group.MapGet("/", async (
             DeskinationDbContext db,
             HttpResponse response,
+            CancellationToken cancellationToken,
             string? search = null,
             string? department = null,
             string? role = null,
@@ -82,7 +83,7 @@ public static class UsersEndpoints
                 }
             }
 
-            var totalCount = await query.CountAsync();
+            var totalCount = await query.CountAsync(cancellationToken);
 
             query = query
                 .OrderBy(u => u.Name)
@@ -93,7 +94,7 @@ public static class UsersEndpoints
                 query = query.Skip(effectiveOffset);
             }
 
-            var rows = await query.Take(effectiveLimit + 1).ToListAsync();
+            var rows = await query.Take(effectiveLimit + 1).ToListAsync(cancellationToken);
             var hasMore = rows.Count > effectiveLimit;
             var items = hasMore ? rows.GetRange(0, effectiveLimit) : rows;
 
@@ -107,9 +108,10 @@ public static class UsersEndpoints
         group.MapGet("/me", async (
             ClaimsPrincipal principal,
             DeskinationDbContext db,
-            BootstrapOwnerOptions ownerOptions) =>
+            BootstrapOwnerOptions ownerOptions,
+            CancellationToken cancellationToken) =>
         {
-            var profile = await principal.ResolveWorkspaceUserAsync(db, ownerOptions);
+            var profile = await principal.ResolveWorkspaceUserAsync(db, ownerOptions, cancellationToken);
             return Results.Ok(profile);
         })
         .WithName("GetCurrentUserProfile")
@@ -119,7 +121,8 @@ public static class UsersEndpoints
             UpsertUserRequest request,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
-            BootstrapOwnerOptions ownerOptions) =>
+            BootstrapOwnerOptions ownerOptions,
+            CancellationToken cancellationToken) =>
         {
             var uid = (principal.GetFirebaseUid() ?? "unknown-uid").Trim();
             var principalEmail = principal.GetEmail()?.Trim();
@@ -132,7 +135,7 @@ public static class UsersEndpoints
             var prefixedUidLower = prefixedUid.ToLowerInvariant();
             var uidLower = uid.ToLowerInvariant();
 
-            await using var tx = await db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
             User? existing;
             if (!string.IsNullOrWhiteSpace(principalEmail))
@@ -146,7 +149,8 @@ public static class UsersEndpoints
                         u.Id == prefixedUid ||
                         u.Id == uid ||
                         u.Id == prefixedUidLower ||
-                        u.Id == uidLower);
+                        u.Id == uidLower,
+                        cancellationToken);
             }
             else
             {
@@ -156,7 +160,8 @@ public static class UsersEndpoints
                         u.Id == prefixedUid ||
                         u.Id == uid ||
                         u.Id == prefixedUidLower ||
-                        u.Id == uidLower);
+                        u.Id == uidLower,
+                        cancellationToken);
             }
 
             var isBootstrapOwner =
@@ -185,17 +190,17 @@ public static class UsersEndpoints
                     : (existing?.AvatarColor ?? "bg-indigo-600")
             );
 
-            await SaveUserWithDenormalizedSyncAsync(db, upserted, existing);
-            await tx.CommitAsync();
+            await SaveUserWithDenormalizedSyncAsync(db, upserted, existing, cancellationToken);
+            await tx.CommitAsync(cancellationToken);
 
             return Results.Ok(upserted);
         })
         .WithName("UpsertCurrentUserProfile")
         .WithSummary("Synchronizes/upserts the authenticated Firebase user's workspace profile.");
 
-        group.MapGet("/{id}", async (string id, DeskinationDbContext db) =>
+        group.MapGet("/{id}", async (string id, DeskinationDbContext db, CancellationToken cancellationToken) =>
         {
-            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id);
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
             return user is not null ? Results.Ok(user) : Results.NotFound(new { message = $"User '{id}' not found." });
         })
         .WithName("GetUserById")
@@ -205,7 +210,8 @@ public static class UsersEndpoints
             CreateUserRequest request,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
-            BootstrapOwnerOptions ownerOptions) =>
+            BootstrapOwnerOptions ownerOptions,
+            CancellationToken cancellationToken) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Email))
             {
@@ -221,9 +227,9 @@ public static class UsersEndpoints
                 : null;
             var requestedIdLower = requestedId?.ToLowerInvariant();
 
-            var caller = await principal.ResolveWorkspaceUserAsync(db, ownerOptions);
+            var caller = await principal.ResolveWorkspaceUserAsync(db, ownerOptions, cancellationToken);
 
-            await using var tx = await db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
             var existing = requestedId is not null && requestedIdLower is not null
                 ? await db.Users
@@ -232,12 +238,14 @@ public static class UsersEndpoints
                         u.Email == emailLower ||
                         u.Email == trimmedEmail ||
                         u.Id == requestedId ||
-                        u.Id == requestedIdLower)
+                        u.Id == requestedIdLower,
+                        cancellationToken)
                 : await db.Users
                     .AsNoTracking()
                     .FirstOrDefaultAsync(u =>
                         u.Email == emailLower ||
-                        u.Email == trimmedEmail);
+                        u.Email == trimmedEmail,
+                        cancellationToken);
 
             var isBootstrapOwnerTarget =
                 string.Equals(emailLower, ownerOptions.NormalizedEmail, StringComparison.OrdinalIgnoreCase) ||
@@ -270,8 +278,8 @@ public static class UsersEndpoints
                 AvatarColor: !string.IsNullOrWhiteSpace(request.AvatarColor) ? request.AvatarColor.Trim() : "bg-indigo-600"
             );
 
-            await SaveUserWithDenormalizedSyncAsync(db, created, existing);
-            await tx.CommitAsync();
+            await SaveUserWithDenormalizedSyncAsync(db, created, existing, cancellationToken);
+            await tx.CommitAsync(cancellationToken);
 
             return Results.Created($"/api/users/{created.Id}", created);
         })
@@ -282,13 +290,14 @@ public static class UsersEndpoints
         group.MapGet("/{id}/stats", async (
             string id,
             DeskinationDbContext db,
+            CancellationToken cancellationToken,
             string? referenceDate = null,
             string? month = null) =>
         {
             var userBookings = await db.Bookings
                 .AsNoTracking()
                 .Where(b => b.UserId == id)
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
 
             var stats = BookingDomainRules.ComputeUserStats(userBookings, referenceDate, month);
             return Results.Ok(stats);
@@ -302,7 +311,8 @@ public static class UsersEndpoints
     private static async Task SaveUserWithDenormalizedSyncAsync(
         DeskinationDbContext db,
         User user,
-        User? existing)
+        User? existing,
+        CancellationToken cancellationToken)
     {
         if (existing is not null)
         {
@@ -311,7 +321,7 @@ public static class UsersEndpoints
             var departmentChanged = !string.Equals(existing.Department, user.Department, StringComparison.Ordinal);
 
             db.Users.Update(user);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
 
             if (nameChanged || emailChanged || departmentChanged)
             {
@@ -320,7 +330,8 @@ public static class UsersEndpoints
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(b => b.UserName, user.Name)
                         .SetProperty(b => b.UserEmail, user.Email)
-                        .SetProperty(b => b.UserDepartment, user.Department));
+                        .SetProperty(b => b.UserDepartment, user.Department),
+                        cancellationToken);
             }
 
             if (nameChanged)
@@ -328,13 +339,14 @@ public static class UsersEndpoints
                 await db.Desks
                     .Where(d => d.DesignatedUserId == user.Id)
                     .ExecuteUpdateAsync(setters => setters
-                        .SetProperty(d => d.DesignatedUserName, user.Name));
+                        .SetProperty(d => d.DesignatedUserName, user.Name),
+                        cancellationToken);
             }
         }
         else
         {
             db.Users.Add(user);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
         }
     }
 }

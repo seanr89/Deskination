@@ -370,6 +370,37 @@ describe('DeskBookingContext', () => {
       expect(snapshot!.userStatsByUserId[employeeUser.id].totalBookings).toBe(5);
     });
 
+    it('forwards AbortSignal to fetchWorkspaceAnalytics and skips request when already aborted', async () => {
+      vi.mocked(getCurrentIdToken).mockResolvedValue('firebase-token');
+      const abortedController = new AbortController();
+      abortedController.abort();
+
+      const skipped = await loadWorkspaceAnalyticsSnapshot({
+        currentLocationId: 'loc-london',
+        advanceBookingDaysLimit: 30,
+        selectedDate: '2026-11-15',
+        currentUserId: employeeUser.id,
+        signal: abortedController.signal,
+      });
+
+      expect(skipped).toBeNull();
+      expect(fetchWorkspaceAnalytics).not.toHaveBeenCalled();
+
+      const activeController = new AbortController();
+      await loadWorkspaceAnalyticsSnapshot({
+        currentLocationId: 'loc-london',
+        advanceBookingDaysLimit: 30,
+        selectedDate: '2026-11-15',
+        currentUserId: employeeUser.id,
+        signal: activeController.signal,
+      });
+
+      expect(fetchWorkspaceAnalytics).toHaveBeenCalledWith(
+        expect.objectContaining({ locationId: 'loc-london', selectedDate: '2026-11-15' }),
+        { signal: activeController.signal }
+      );
+    });
+
     it('bounds initial booking hydration to a 90-day lookback window and coalesces concurrent refreshes', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-11-15T12:00:00'));
@@ -392,10 +423,13 @@ describe('DeskBookingContext', () => {
       const p1 = ctx.refreshWorkspace();
       const p2 = ctx.refreshWorkspace();
       expect(fetchBookingsPage).toHaveBeenCalledTimes(1);
-      expect(fetchBookingsPage).toHaveBeenCalledWith({
-        startDate: '2026-08-17',
-        limit: 500,
-      });
+      expect(fetchBookingsPage).toHaveBeenCalledWith(
+        {
+          startDate: '2026-08-17',
+          limit: 500,
+        },
+        { signal: expect.any(AbortSignal) }
+      );
 
       resolveBookings({
         items: [makeBooking({ id: 'bkg-page-1' })],
