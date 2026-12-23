@@ -355,6 +355,38 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
         }
     }
 
+    [Fact]
+    public void Endpoints_ForwardCancellationTokenToAsyncEfCoreCalls()
+    {
+        var apiRoot = LocateBookingApiDirectory();
+        var endpointFiles = Directory.GetFiles(Path.Combine(apiRoot, "Endpoints"), "*Endpoints.cs")
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+
+        Assert.NotEmpty(endpointFiles);
+
+        var unforwardedCallRegex = new Regex(
+            @"\.(ToListAsync|SaveChangesAsync|ExecuteDeleteAsync|BeginTransactionAsync|CommitAsync|RollbackAsync)\s*\(\s*\)",
+            RegexOptions.Compiled);
+
+        var violations = new List<string>();
+        foreach (var filePath in endpointFiles)
+        {
+            var lines = File.ReadAllLines(filePath);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var line = StripLineComment(lines[i]);
+                var match = unforwardedCallRegex.Match(line);
+                if (match.Success)
+                {
+                    violations.Add($"{Path.GetFileName(filePath)}:{i + 1}: EF Core call '{match.Value}' must forward CancellationToken.");
+                }
+            }
+        }
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
     private static string ExtractMapHandlerBody(string fileContent, string mapSignature)
     {
         var start = fileContent.IndexOf(mapSignature, StringComparison.Ordinal);

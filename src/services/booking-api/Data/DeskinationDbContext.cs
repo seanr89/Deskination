@@ -292,6 +292,9 @@ public static class BookingDomainRules
 
 public static class DatabaseConfigurationExtensions
 {
+    public const int DefaultCommandTimeoutSeconds = 30;
+    public const int DefaultDbContextPoolSize = 128;
+
     public static IServiceCollection AddDeskinationDatabase(
         this IServiceCollection services,
         IConfiguration configuration)
@@ -313,10 +316,25 @@ public static class DatabaseConfigurationExtensions
                 "PostgreSQL connection string 'ConnectionStrings:DefaultConnection' is required.");
         }
 
-        services.AddDbContext<DeskinationDbContext>(options =>
-            options.UseNpgsql(
+        var configuredTimeout = configuration.GetValue<int?>("Database:CommandTimeoutSeconds");
+        var commandTimeoutSeconds = configuredTimeout is > 0
+            ? configuredTimeout.Value
+            : DefaultCommandTimeoutSeconds;
+
+        var configuredPoolSize = configuration.GetValue<int?>("Database:PoolSize");
+        var poolSize = configuredPoolSize is > 0
+            ? configuredPoolSize.Value
+            : DefaultDbContextPoolSize;
+
+        services.AddDbContextPool<DeskinationDbContext>(
+            options => options.UseNpgsql(
                 connectionString,
-                npgsql => npgsql.MigrationsAssembly(typeof(DeskinationDbContext).Assembly.GetName().Name)));
+                npgsql =>
+                {
+                    npgsql.MigrationsAssembly(typeof(DeskinationDbContext).Assembly.GetName().Name);
+                    npgsql.CommandTimeout(commandTimeoutSeconds);
+                }),
+            poolSize: poolSize);
 
         return services;
     }

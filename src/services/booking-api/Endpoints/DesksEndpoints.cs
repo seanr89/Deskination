@@ -16,7 +16,9 @@ public static class DesksEndpoints
 
         group.MapGet("/", async (
             DeskinationDbContext db,
+            HttpRequest request,
             HttpResponse response,
+            CancellationToken cancellationToken,
             string? locationId = null,
             string? floorId = null,
             string? zoneId = null,
@@ -140,7 +142,7 @@ public static class DesksEndpoints
                 }
             }
 
-            var totalCount = await query.CountAsync();
+            var totalCount = await query.CountAsync(cancellationToken);
 
             query = query
                 .OrderBy(d => d.LocationId)
@@ -153,12 +155,16 @@ public static class DesksEndpoints
                 query = query.Skip(effectiveOffset);
             }
 
-            var rows = await query.Take(effectiveLimit + 1).ToListAsync();
+            var rows = await query.Take(effectiveLimit + 1).ToListAsync(cancellationToken);
             var hasMore = rows.Count > effectiveLimit;
             var items = hasMore ? rows.GetRange(0, effectiveLimit) : rows;
 
             PaginationHelper.ApplyPaginationHeaders(response, totalCount, hasMore);
-            return Results.Ok(items);
+            return HttpCachingHelper.OkOrNotModified(
+                request,
+                response,
+                items,
+                metadataSuffix: $"|total={totalCount}|hasMore={hasMore}");
         })
         .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetDesks")
@@ -167,6 +173,7 @@ public static class DesksEndpoints
         group.MapGet("/availability", async (
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            CancellationToken cancellationToken,
             string? date = null,
             string? locationId = null,
             string? floorId = null) =>
@@ -194,14 +201,14 @@ public static class DesksEndpoints
                 bookingQuery = bookingQuery.Where(b => b.FloorId == flr);
             }
 
-            var desks = await deskQuery.ToListAsync();
+            var desks = await deskQuery.ToListAsync(cancellationToken);
             if (desks.Count == 0)
             {
                 return Results.Ok(new Dictionary<string, SlotAvailability>());
             }
 
-            var caller = await principal.ResolveWorkspaceUserAsync(db);
-            var bookingsOnDate = await bookingQuery.ToListAsync();
+            var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
+            var bookingsOnDate = await bookingQuery.ToListAsync(cancellationToken);
 
             var bookingsByDesk = bookingsOnDate
                 .GroupBy(b => b.DeskId, StringComparer.Ordinal)
@@ -220,11 +227,16 @@ public static class DesksEndpoints
         .WithName("GetDesksAvailability")
         .WithSummary("Computes SlotAvailability map keyed by desk ID for the requested date and optional location/floor.");
 
-        group.MapGet("/{id}", async (string id, DeskinationDbContext db) =>
+        group.MapGet("/{id}", async (
+            string id,
+            HttpRequest request,
+            HttpResponse response,
+            DeskinationDbContext db,
+            CancellationToken cancellationToken) =>
         {
-            var desk = await db.Desks.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id);
+            var desk = await db.Desks.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
             return desk is not null
-                ? Results.Ok(desk)
+                ? HttpCachingHelper.OkOrNotModified(request, response, desk)
                 : Results.NotFound(new { message = $"Desk '{id}' not found." });
         })
         .WithName("GetDeskById")
@@ -234,9 +246,10 @@ public static class DesksEndpoints
             string id,
             string? date,
             ClaimsPrincipal principal,
-            DeskinationDbContext db) =>
+            DeskinationDbContext db,
+            CancellationToken cancellationToken) =>
         {
-            var targetDesk = await db.Desks.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id);
+            var targetDesk = await db.Desks.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
             if (targetDesk is null)
             {
                 return Results.NotFound(new { message = $"Desk '{id}' not found." });
@@ -245,12 +258,12 @@ public static class DesksEndpoints
             var targetDate = string.IsNullOrWhiteSpace(date)
                 ? BookingDomainRules.GetTodayUtcDateString()
                 : date.Trim();
-            var caller = await principal.ResolveWorkspaceUserAsync(db);
+            var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
 
             var deskBookings = await db.Bookings
                 .AsNoTracking()
                 .Where(b => b.DeskId == id && b.Date == targetDate)
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
 
             var availability = BookingDomainRules.ComputeDeskAvailability(targetDesk, deskBookings, caller);
             return Results.Ok(availability);
@@ -258,7 +271,7 @@ public static class DesksEndpoints
         .WithName("GetDeskAvailability")
         .WithSummary("Computes SlotAvailability for a desk on the specified date relative to the authenticated caller.");
 
-        group.MapPost("/", async (CreateDeskRequest request, DeskinationDbContext db) =>
+        group.MapPost("/", async (CreateDeskRequest request, DeskinationDbContext db, CancellationToken cancellationToken) =>
         {
             if (string.IsNullOrWhiteSpace(request.Code) || string.IsNullOrWhiteSpace(request.LocationId))
             {
@@ -301,7 +314,7 @@ public static class DesksEndpoints
             );
 
             db.Desks.Add(created);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
 
             return Results.Created($"/api/desks/{created.Id}", created);
         })
@@ -309,7 +322,7 @@ public static class DesksEndpoints
         .WithName("CreateDesk")
         .WithSummary("Creates a new Desk in workstation inventory.");
 
-        group.MapPut("/{id}", async (string id, Desk updated, DeskinationDbContext db) =>
+        group.MapPut("/{id}", async (string id, Desk updated, DeskinationDbContext db, CancellationToken cancellationToken) =>
         {
             if (!BookingDomainRules.IsValidDeskPosition(updated.Position))
             {
@@ -321,9 +334,9 @@ public static class DesksEndpoints
                 return Results.BadRequest(new { message = "Desk Rotation must be 0, 90, 180, or 270 degrees." });
             }
 
-            await using var tx = await db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-            var existing = await db.Desks.FindAsync(id);
+            var existing = await db.Desks.FindAsync([id], cancellationToken);
             if (existing is null)
             {
                 return Results.NotFound(new { message = $"Desk '{id}' not found." });
@@ -332,7 +345,7 @@ public static class DesksEndpoints
             var normalized = updated with { Id = id };
             db.Entry(existing).State = EntityState.Detached;
             db.Desks.Update(normalized);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
 
             if (!string.Equals(existing.Code, normalized.Code, StringComparison.Ordinal) ||
                 !string.Equals(existing.Name, normalized.Name, StringComparison.Ordinal))
@@ -341,10 +354,11 @@ public static class DesksEndpoints
                     .Where(b => b.DeskId == id)
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(b => b.DeskCode, normalized.Code)
-                        .SetProperty(b => b.DeskName, normalized.Name));
+                        .SetProperty(b => b.DeskName, normalized.Name),
+                        cancellationToken);
             }
 
-            await tx.CommitAsync();
+            await tx.CommitAsync(cancellationToken);
 
             return Results.Ok(normalized);
         })
@@ -355,9 +369,10 @@ public static class DesksEndpoints
         group.MapPatch("/{id}/allocation", async (
             string id,
             UpdateDeskAllocationRequest request,
-            DeskinationDbContext db) =>
+            DeskinationDbContext db,
+            CancellationToken cancellationToken) =>
         {
-            var existing = await db.Desks.FindAsync(id);
+            var existing = await db.Desks.FindAsync([id], cancellationToken);
             if (existing is null)
             {
                 return Results.NotFound(new { message = $"Desk '{id}' not found." });
@@ -377,7 +392,7 @@ public static class DesksEndpoints
 
             db.Entry(existing).State = EntityState.Detached;
             db.Desks.Update(updated);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
 
             return Results.Ok(updated);
         })
@@ -388,7 +403,8 @@ public static class DesksEndpoints
         group.MapPatch("/{id}/position", async (
             string id,
             UpdateDeskPositionRequest request,
-            DeskinationDbContext db) =>
+            DeskinationDbContext db,
+            CancellationToken cancellationToken) =>
         {
             if (!BookingDomainRules.IsValidDeskPosition(request.Position))
             {
@@ -400,7 +416,7 @@ public static class DesksEndpoints
                 return Results.BadRequest(new { message = "Desk Rotation must be 0, 90, 180, or 270 degrees." });
             }
 
-            var existing = await db.Desks.FindAsync(id);
+            var existing = await db.Desks.FindAsync([id], cancellationToken);
             if (existing is null)
             {
                 return Results.NotFound(new { message = $"Desk '{id}' not found." });
@@ -414,7 +430,7 @@ public static class DesksEndpoints
 
             db.Entry(existing).State = EntityState.Detached;
             db.Desks.Update(updated);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
 
             return Results.Ok(updated);
         })
@@ -424,7 +440,8 @@ public static class DesksEndpoints
 
         group.MapPatch("/positions", async (
             BatchUpdateDeskPositionsRequest request,
-            DeskinationDbContext db) =>
+            DeskinationDbContext db,
+            CancellationToken cancellationToken) =>
         {
             var updateMap = (request.Updates ?? [])
                 .GroupBy(u => u.Id, StringComparer.Ordinal)
@@ -448,13 +465,13 @@ public static class DesksEndpoints
                 }
             }
 
-            await using var tx = await db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
             var targetIds = updateMap.Keys.ToList();
             var existingById = (await db.Desks
                     .AsNoTracking()
                     .Where(d => targetIds.Contains(d.Id))
-                    .ToListAsync())
+                    .ToListAsync(cancellationToken))
                 .ToDictionary(d => d.Id, StringComparer.Ordinal);
 
             var updatedDesks = new List<Desk>(existingById.Count);
@@ -475,10 +492,10 @@ public static class DesksEndpoints
             if (updatedDesks.Count > 0)
             {
                 db.Desks.UpdateRange(updatedDesks);
-                await db.SaveChangesAsync();
+                await db.SaveChangesAsync(cancellationToken);
             }
 
-            await tx.CommitAsync();
+            await tx.CommitAsync(cancellationToken);
 
             return Results.Ok(updatedDesks);
         })
@@ -486,26 +503,26 @@ public static class DesksEndpoints
         .WithName("BatchUpdateDeskPositions")
         .WithSummary("Batch-updates multiple desk positions and rotations in a single transaction.");
 
-        group.MapDelete("/{id}", async (string id, DeskinationDbContext db) =>
+        group.MapDelete("/{id}", async (string id, DeskinationDbContext db, CancellationToken cancellationToken) =>
         {
-            await using var tx = await db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-            var exists = await db.Desks.AsNoTracking().AnyAsync(d => d.Id == id);
+            var exists = await db.Desks.AsNoTracking().AnyAsync(d => d.Id == id, cancellationToken);
             if (!exists)
             {
                 return Results.NotFound(new { message = $"Desk '{id}' not found." });
             }
 
-            await db.Bookings.Where(b => b.DeskId == id).ExecuteDeleteAsync();
-            var deletedDesks = await db.Desks.Where(d => d.Id == id).ExecuteDeleteAsync();
+            await db.Bookings.Where(b => b.DeskId == id).ExecuteDeleteAsync(cancellationToken);
+            var deletedDesks = await db.Desks.Where(d => d.Id == id).ExecuteDeleteAsync(cancellationToken);
 
             if (deletedDesks == 0)
             {
-                await tx.RollbackAsync();
+                await tx.RollbackAsync(cancellationToken);
                 return Results.NotFound(new { message = $"Desk '{id}' not found." });
             }
 
-            await tx.CommitAsync();
+            await tx.CommitAsync(cancellationToken);
             return Results.NoContent();
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)

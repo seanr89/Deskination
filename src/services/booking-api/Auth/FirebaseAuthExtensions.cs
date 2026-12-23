@@ -278,7 +278,8 @@ public static class FirebaseAuthExtensions
     public static async Task<AuthenticatedUserResponse> ResolveAuthenticatedUserAsync(
         this ClaimsPrincipal principal,
         DeskinationDbContext db,
-        BootstrapOwnerOptions? ownerOptions = null)
+        BootstrapOwnerOptions? ownerOptions = null,
+        CancellationToken cancellationToken = default)
     {
         var uid = (principal.GetFirebaseUid() ?? "unknown-uid").Trim();
         var prefixedUid = $"usr-{uid}";
@@ -298,7 +299,8 @@ public static class FirebaseAuthExtensions
                     u.Id == prefixedUid ||
                     u.Id == uid ||
                     u.Id == prefixedUidLower ||
-                    u.Id == normalizedUidLower);
+                    u.Id == normalizedUidLower,
+                    cancellationToken);
         }
         else
         {
@@ -308,7 +310,8 @@ public static class FirebaseAuthExtensions
                     u.Id == prefixedUid ||
                     u.Id == uid ||
                     u.Id == prefixedUidLower ||
-                    u.Id == normalizedUidLower);
+                    u.Id == normalizedUidLower,
+                    cancellationToken);
         }
 
         return principal.ToAuthenticatedUserResponse(
@@ -319,9 +322,10 @@ public static class FirebaseAuthExtensions
     public static async Task<User> ResolveWorkspaceUserAsync(
         this ClaimsPrincipal principal,
         DeskinationDbContext db,
-        BootstrapOwnerOptions? ownerOptions = null)
+        BootstrapOwnerOptions? ownerOptions = null,
+        CancellationToken cancellationToken = default)
     {
-        var resolved = await principal.ResolveAuthenticatedUserAsync(db, ownerOptions);
+        var resolved = await principal.ResolveAuthenticatedUserAsync(db, ownerOptions, cancellationToken);
         return resolved.Profile;
     }
 }

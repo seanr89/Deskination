@@ -1004,7 +1004,8 @@ public static class DeskinationSeeder
 
     public static async Task<User> EnsureBootstrapOwnerAsync(
         DeskinationDbContext db,
-        BootstrapOwnerOptions? options = null)
+        BootstrapOwnerOptions? options = null,
+        CancellationToken cancellationToken = default)
     {
         var effective = options ?? new BootstrapOwnerOptions();
         var ownerEmail = effective.NormalizedEmail;
@@ -1012,13 +1013,13 @@ public static class DeskinationSeeder
 
         var existing = await db.Users
             .AsNoTracking()
-            .FirstOrDefaultAsync(u => u.Email == ownerEmail || u.Id == ownerId);
+            .FirstOrDefaultAsync(u => u.Email == ownerEmail || u.Id == ownerId, cancellationToken);
 
         if (existing is null)
         {
             var owner = CreateBootstrapOwnerUser(effective);
             db.Users.Add(owner);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
             return owner;
         }
 
@@ -1030,73 +1031,76 @@ public static class DeskinationSeeder
                 Role = Role.Owner
             };
             db.Users.Update(upgraded);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
             return upgraded;
         }
 
         return existing;
     }
 
-    public static async Task EnsureSeededAsync(IServiceProvider services)
+    public static async Task EnsureSeededAsync(
+        IServiceProvider services,
+        CancellationToken cancellationToken = default)
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
         var ownerOptions = scope.ServiceProvider.GetService<BootstrapOwnerOptions>()
             ?? new BootstrapOwnerOptions();
 
-        if (!await db.Users.AnyAsync())
+        if (!await db.Users.AnyAsync(cancellationToken))
         {
             db.Users.AddRange(InitialUsers);
         }
 
-        if (!await db.Locations.AnyAsync())
+        if (!await db.Locations.AnyAsync(cancellationToken))
         {
             db.Locations.AddRange(InitialLocations);
         }
 
-        if (!await db.Desks.AnyAsync())
+        if (!await db.Desks.AnyAsync(cancellationToken))
         {
             db.Desks.AddRange(InitialDesks);
         }
 
-        if (!await db.Bookings.AnyAsync())
+        if (!await db.Bookings.AnyAsync(cancellationToken))
         {
             db.Bookings.AddRange(InitialBookings);
         }
 
-        await db.SaveChangesAsync();
-        await EnsureBootstrapOwnerAsync(db, ownerOptions);
+        await db.SaveChangesAsync(cancellationToken);
+        await EnsureBootstrapOwnerAsync(db, ownerOptions, cancellationToken);
     }
 
     public static async Task<WorkspaceSnapshotResponse> ResetToDefaultsAsync(
         DeskinationDbContext db,
-        BootstrapOwnerOptions? ownerOptions = null)
+        BootstrapOwnerOptions? ownerOptions = null,
+        CancellationToken cancellationToken = default)
     {
         var ownsTransaction = db.Database.CurrentTransaction is null;
         await using var tx = ownsTransaction
-            ? await db.Database.BeginTransactionAsync()
+            ? await db.Database.BeginTransactionAsync(cancellationToken)
             : null;
 
-        await db.Bookings.ExecuteDeleteAsync();
-        await db.Desks.ExecuteDeleteAsync();
-        await db.Locations.ExecuteDeleteAsync();
-        await db.Users.ExecuteDeleteAsync();
+        await db.Bookings.ExecuteDeleteAsync(cancellationToken);
+        await db.Desks.ExecuteDeleteAsync(cancellationToken);
+        await db.Locations.ExecuteDeleteAsync(cancellationToken);
+        await db.Users.ExecuteDeleteAsync(cancellationToken);
         db.ChangeTracker.Clear();
 
         db.Users.AddRange(InitialUsers);
         db.Locations.AddRange(InitialLocations);
         db.Desks.AddRange(InitialDesks);
         db.Bookings.AddRange(InitialBookings);
-        await db.SaveChangesAsync();
+        await db.SaveChangesAsync(cancellationToken);
         db.ChangeTracker.Clear();
 
-        await EnsureBootstrapOwnerAsync(db, ownerOptions);
+        await EnsureBootstrapOwnerAsync(db, ownerOptions, cancellationToken);
 
-        var seededUsers = await db.Users.AsNoTracking().ToListAsync();
+        var seededUsers = await db.Users.AsNoTracking().ToListAsync(cancellationToken);
 
         if (tx is not null)
         {
-            await tx.CommitAsync();
+            await tx.CommitAsync(cancellationToken);
         }
 
         return new WorkspaceSnapshotResponse(

@@ -1,9 +1,11 @@
+using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
 using BookingApi.Auth;
 using BookingApi.Data;
 using BookingApi.Endpoints;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,6 +18,27 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
     ConfigureForwardedHeaders(options, builder.Configuration, builder.Environment));
+
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat([
+        "application/json",
+        "application/problem+json"
+    ]);
+});
+
+builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
+
+builder.Services.Configure<GzipCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
 
 builder.Services.AddOpenApi();
 
@@ -30,7 +53,8 @@ builder.Services.AddCors(options =>
               .WithExposedHeaders(
                   PaginationHelper.TotalCountHeader,
                   PaginationHelper.HasMoreHeader,
-                  PaginationHelper.NextCursorHeader));
+                  PaginationHelper.NextCursorHeader,
+                  HttpCachingHelper.ETagHeader));
 });
 
 builder.Services.AddDeskinationDatabase(builder.Configuration);
@@ -50,6 +74,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseCors("DeskUiClient");
+app.UseResponseCompression();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();

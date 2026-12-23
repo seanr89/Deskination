@@ -42,9 +42,10 @@ public static class AuthEndpoints
         authGroup.MapGet("/admin-check", async (
             ClaimsPrincipal user,
             DeskinationDbContext db,
-            BootstrapOwnerOptions ownerOptions) =>
+            BootstrapOwnerOptions ownerOptions,
+            CancellationToken cancellationToken) =>
         {
-            var resolved = await user.ResolveAuthenticatedUserAsync(db, ownerOptions);
+            var resolved = await user.ResolveAuthenticatedUserAsync(db, ownerOptions, cancellationToken);
             return TypedResults.Ok(new
             {
                 authorized = true,
@@ -61,9 +62,10 @@ public static class AuthEndpoints
         authGroup.MapGet("/owner-check", async (
             ClaimsPrincipal user,
             DeskinationDbContext db,
-            BootstrapOwnerOptions ownerOptions) =>
+            BootstrapOwnerOptions ownerOptions,
+            CancellationToken cancellationToken) =>
         {
-            var resolved = await user.ResolveAuthenticatedUserAsync(db, ownerOptions);
+            var resolved = await user.ResolveAuthenticatedUserAsync(db, ownerOptions, cancellationToken);
             return TypedResults.Ok(new
             {
                 authorized = true,
@@ -83,9 +85,10 @@ public static class AuthEndpoints
     private static async Task<Ok<AuthenticatedUserResponse>> GetCurrentUserAsync(
         ClaimsPrincipal user,
         DeskinationDbContext db,
-        BootstrapOwnerOptions ownerOptions)
+        BootstrapOwnerOptions ownerOptions,
+        CancellationToken cancellationToken)
     {
-        var resolved = await user.ResolveAuthenticatedUserAsync(db, ownerOptions);
+        var resolved = await user.ResolveAuthenticatedUserAsync(db, ownerOptions, cancellationToken);
         return TypedResults.Ok(resolved);
     }
 }

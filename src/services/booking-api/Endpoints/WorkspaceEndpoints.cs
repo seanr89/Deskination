@@ -18,6 +18,7 @@ public static class WorkspaceEndpoints
         group.MapGet("/analytics", async (
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            CancellationToken cancellationToken,
             string? locationId = null,
             string? selectedDate = null,
             string? todayDate = null,
@@ -62,12 +63,12 @@ public static class WorkspaceEndpoints
             if (!string.IsNullOrWhiteSpace(locationId))
             {
                 var loc = locationId.Trim();
-                var caller = await principal.ResolveWorkspaceUserAsync(db);
+                var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
 
                 var desks = await db.Desks
                     .AsNoTracking()
                     .Where(d => d.LocationId == loc)
-                    .ToListAsync();
+                    .ToListAsync(cancellationToken);
 
                 var activeDesksCount = desks.Count(d => d.Status == DeskStatus.Active);
 
@@ -85,7 +86,7 @@ public static class WorkspaceEndpoints
                             b.LocationId == loc &&
                             b.Date.CompareTo(minDateIso) >= 0 &&
                             b.Date.CompareTo(maxDateIso) <= 0)
-                        .ToListAsync()
+                        .ToListAsync(cancellationToken)
                     : [];
 
                 var bookingsByDate = locationBookings
@@ -150,7 +151,7 @@ public static class WorkspaceEndpoints
                 var userBookings = await db.Bookings
                     .AsNoTracking()
                     .Where(b => b.UserId == usr)
-                    .ToListAsync();
+                    .ToListAsync(cancellationToken);
 
                 userStats = BookingDomainRules.ComputeUserStats(
                     userBookings,
@@ -169,9 +170,12 @@ public static class WorkspaceEndpoints
         .WithName("GetWorkspaceAnalytics")
         .WithSummary("Computes batch desk availability, occupancy range, colleagues in office, and user stats in one request.");
 
-        group.MapPost("/reset", async (DeskinationDbContext db, BootstrapOwnerOptions ownerOptions) =>
+        group.MapPost("/reset", async (
+            DeskinationDbContext db,
+            BootstrapOwnerOptions ownerOptions,
+            CancellationToken cancellationToken) =>
         {
-            var snapshot = await DeskinationSeeder.ResetToDefaultsAsync(db, ownerOptions);
+            var snapshot = await DeskinationSeeder.ResetToDefaultsAsync(db, ownerOptions, cancellationToken);
             return Results.Ok(snapshot);
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)
