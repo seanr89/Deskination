@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Desk, Floor, FloorElement, DeskType } from '../types/deskBooking';
 import { useDeskBooking } from '../context/DeskBookingContext';
+import { computeFloorLayoutDiff } from '../utils/floorLayoutDiff';
 import { 
   Move, 
   RotateCw, 
@@ -34,15 +35,7 @@ export const EditableFloorPlan: React.FC<EditableFloorPlanProps> = ({
   onClose,
   onSaved
 }) => {
-  const { 
-    currentLocationId, 
-    updateDeskPosition, 
-    batchUpdateDeskPositions, 
-    updateFloorElements, 
-    addDesk, 
-    deleteDesk,
-    updateDesk
-  } = useDeskBooking();
+  const { saveFloorLayout } = useDeskBooking();
 
   // Local state for desks and elements before saving
   const [localDesks, setLocalDesks] = useState<Desk[]>(() => {
@@ -95,6 +88,10 @@ export const EditableFloorPlan: React.FC<EditableFloorPlanProps> = ({
           }
         ];
   });
+
+  const baselineDesksRef = useRef<Desk[]>(localDesks);
+  const baselineElementsRef = useRef<FloorElement[]>(localElements);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
 
   // Selected item: { type: 'desk' | 'element', id: string } | null
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -200,7 +197,7 @@ export const EditableFloorPlan: React.FC<EditableFloorPlanProps> = ({
       const code = `${prefix}${String(nextNum).padStart(2, '0')}`;
       
       const newDesk: Desk = {
-        id: `desk-custom-${Date.now()}`,
+        id: `desk-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         code,
         name: `Desk ${code} - Hot Desk`,
         locationId: floor.locationId,
@@ -268,7 +265,7 @@ export const EditableFloorPlan: React.FC<EditableFloorPlanProps> = ({
 
     const duplicated: Desk = {
       ...source,
-      id: `desk-dup-${Date.now()}`,
+      id: `desk-dup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       code: newCode,
       name: `Desk ${newCode}`,
       position: {
@@ -297,44 +294,46 @@ export const EditableFloorPlan: React.FC<EditableFloorPlanProps> = ({
     setHasUnsavedChanges(true);
   };
 
-  // Save changes to Context and storage
-  const handleSaveLayout = () => {
-    // 1. Batch update desk positions and new desks
-    const updates = localDesks.map(d => ({
-      id: d.id,
-      position: d.position,
-      rotation: d.rotation || 0
-    }));
+  // Save only diffed changes in a single coordinated batch
+  const handleSaveLayout = async () => {
+    if (isSaving) return;
 
-    // Update positions of existing desks
-    batchUpdateDeskPositions(updates);
+    const diff = computeFloorLayoutDiff(
+      baselineDesksRef.current,
+      localDesks,
+      baselineElementsRef.current,
+      localElements
+    );
 
-    // Add any completely new desks created in the editor
-    for (const ld of localDesks) {
-      const exists = desks.some(d => d.id === ld.id);
-      if (!exists) {
-        addDesk(ld);
-      } else {
-        updateDesk(ld);
-      }
+    if (!diff.hasChanges) {
+      setHasUnsavedChanges(false);
+      showToast('No layout changes to save.');
+      return;
     }
 
-    // Delete any desks that were removed in the editor
-    const currentFloorOriginalDesks = desks.filter(d => d.floorId === floor.id);
-    for (const od of currentFloorOriginalDesks) {
-      const stillPresent = localDesks.some(d => d.id === od.id);
-      if (!stillPresent) {
-        deleteDesk(od.id);
+    setIsSaving(true);
+    try {
+      const saved = await saveFloorLayout({
+        locationId: floor.locationId,
+        floorId: floor.id,
+        positionUpdates: diff.positionUpdates,
+        addedDesks: diff.addedDesks,
+        updatedDesks: diff.metadataUpdatedDesks,
+        deletedDeskIds: diff.deletedDeskIds,
+        elements: diff.elementsChanged ? localElements : undefined,
+      });
+
+      if (saved) {
+        baselineDesksRef.current = localDesks;
+        baselineElementsRef.current = localElements;
+        setHasUnsavedChanges(false);
+        showToast('Office floor map layout saved successfully!');
+        if (onSaved) {
+          onSaved();
+        }
       }
-    }
-
-    // 2. Save architectural elements to floor
-    updateFloorElements(floor.locationId, floor.id, localElements);
-
-    setHasUnsavedChanges(false);
-    showToast('Office floor map layout saved successfully!');
-    if (onSaved) {
-      onSaved();
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -388,15 +387,16 @@ export const EditableFloorPlan: React.FC<EditableFloorPlanProps> = ({
 
           {/* Save Button */}
           <button
-            onClick={handleSaveLayout}
-            className={`px-4 py-1.5 text-xs font-medium rounded-lg shadow-xs flex items-center gap-1.5 transition-all ${
+            onClick={() => void handleSaveLayout()}
+            disabled={isSaving}
+            className={`px-4 py-1.5 text-xs font-medium rounded-lg shadow-xs flex items-center gap-1.5 transition-all disabled:opacity-60 disabled:cursor-not-allowed ${
               hasUnsavedChanges
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-semibold ring-2 ring-emerald-300'
                 : 'bg-slate-900 hover:bg-slate-800 text-white'
             }`}
           >
             <Save className="w-3.5 h-3.5" />
-            <span>{hasUnsavedChanges ? 'Save Layout Changes *' : 'Save Layout'}</span>
+            <span>{isSaving ? 'Saving...' : hasUnsavedChanges ? 'Save Layout Changes *' : 'Save Layout'}</span>
           </button>
 
           {/* Exit Editor */}

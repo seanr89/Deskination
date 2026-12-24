@@ -23,6 +23,16 @@ export interface LocationOccupancy {
   rate: number;
 }
 
+export interface SaveFloorLayoutParams {
+  locationId: string;
+  floorId: string;
+  positionUpdates: { id: string; position: { x: number; y: number }; rotation?: number }[];
+  addedDesks: Desk[];
+  updatedDesks: Desk[];
+  deletedDeskIds: string[];
+  elements?: FloorElement[];
+}
+
 export interface DeskBookingContextType {
   users: User[];
   currentUser: User;
@@ -86,6 +96,7 @@ export interface DeskBookingContextType {
     floorId: string,
     elements: FloorElement[]
   ) => void;
+  saveFloorLayout: (params: SaveFloorLayoutParams) => Promise<boolean>;
 
   // Analytics & Availability
   getUserStats: (userId: string) => UserStats;

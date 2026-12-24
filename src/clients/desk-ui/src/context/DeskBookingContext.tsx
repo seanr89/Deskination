@@ -4,13 +4,20 @@ import {
   type DeskBookingContextType,
   type DeskBookingProviderProps,
   type LocationOccupancy,
+  type SaveFloorLayoutParams,
 } from './deskBookingTypes';
 import { useWorkspaceData } from '../hooks/useWorkspaceData';
 import { useWorkspaceAnalytics } from '../hooks/useWorkspaceAnalytics';
 import { useBookingActions } from '../hooks/useBookingActions';
 import { useAdminWorkspaceActions } from '../hooks/useAdminWorkspaceActions';
 
-export type { BookingActionResult, DeskBookingContextType, DeskBookingProviderProps, LocationOccupancy };
+export type {
+  BookingActionResult,
+  DeskBookingContextType,
+  DeskBookingProviderProps,
+  LocationOccupancy,
+  SaveFloorLayoutParams,
+};
 
 const DeskBookingContext = createContext<DeskBookingContextType | undefined>(undefined);
 
@@ -88,6 +95,7 @@ export const DeskBookingProvider: React.FC<DeskBookingProviderProps> = ({
       updateDeskPosition: adminActions.updateDeskPosition,
       batchUpdateDeskPositions: adminActions.batchUpdateDeskPositions,
       updateFloorElements: adminActions.updateFloorElements,
+      saveFloorLayout: adminActions.saveFloorLayout,
       getUserStats: analytics.getUserStats,
       getDeskAvailability: analytics.getDeskAvailability,
       getLocationOccupancy: analytics.getLocationOccupancy,
