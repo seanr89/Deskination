@@ -4,11 +4,13 @@ import type {
   Booking,
   Desk,
   DeskAllocationType,
+  Floor,
   FloorElement,
   Location,
   SlotType,
   User,
 } from '../types/deskBooking';
+import type { SaveFloorLayoutParams } from '../context/deskBookingTypes';
 import { getTodayIsoDate } from '../utils/dateUtils';
 import {
   batchUpdateDeskPositionsApi,
@@ -365,6 +367,155 @@ export function useAdminWorkspaceActions({
     [setLocations, runAuthenticatedApi]
   );
 
+  const saveFloorLayout = useCallback(
+    async ({
+      locationId,
+      floorId,
+      positionUpdates,
+      addedDesks,
+      updatedDesks,
+      deletedDeskIds,
+      elements,
+    }: SaveFloorLayoutParams): Promise<boolean> => {
+      if (
+        positionUpdates.length === 0 &&
+        addedDesks.length === 0 &&
+        updatedDesks.length === 0 &&
+        deletedDeskIds.length === 0 &&
+        elements === undefined
+      ) {
+        return true;
+      }
+
+      const previousDesks = desksRef.current;
+      const previousBookings = bookingsRef.current;
+      const previousLocations = locationsRef.current;
+
+      const deletedIdSet = new Set(deletedDeskIds);
+      const positionMap = new Map(positionUpdates.map(u => [u.id, u]));
+      const updatedDeskMap = new Map(updatedDesks.map(d => [d.id, d]));
+
+      if (
+        positionUpdates.length > 0 ||
+        addedDesks.length > 0 ||
+        updatedDesks.length > 0 ||
+        deletedDeskIds.length > 0
+      ) {
+        setDesks(prev => {
+          const next = prev
+            .filter(d => !deletedIdSet.has(d.id))
+            .map(d => {
+              const meta = updatedDeskMap.get(d.id);
+              if (meta) return meta;
+              const pos = positionMap.get(d.id);
+              if (pos) {
+                return {
+                  ...d,
+                  position: pos.position,
+                  rotation: pos.rotation !== undefined ? pos.rotation : d.rotation,
+                };
+              }
+              return d;
+            });
+          return addedDesks.length > 0 ? [...next, ...addedDesks] : next;
+        });
+      }
+
+      if (deletedDeskIds.length > 0) {
+        setBookings(prev => prev.filter(b => !deletedIdSet.has(b.deskId)));
+      }
+
+      if (elements !== undefined) {
+        setLocations(prev =>
+          prev.map(loc =>
+            loc.id === locationId
+              ? {
+                  ...loc,
+                  floors: loc.floors.map(fl =>
+                    fl.id === floorId ? { ...fl, elements } : fl
+                  ),
+                }
+              : loc
+          )
+        );
+      }
+
+      const result = await runAuthenticatedApi(
+        async () => {
+          const [positionResults, createdResults, updatedResults, , updatedFloor] =
+            await Promise.all([
+              positionUpdates.length > 0
+                ? batchUpdateDeskPositionsApi(positionUpdates)
+                : Promise.resolve<Desk[]>([]),
+              addedDesks.length > 0
+                ? Promise.all(
+                    addedDesks.map(d =>
+                      createDeskApi(d).then(saved => ({ clientId: d.id, saved }))
+                    )
+                  )
+                : Promise.resolve<{ clientId: string; saved: Desk }[]>([]),
+              updatedDesks.length > 0
+                ? Promise.all(updatedDesks.map(d => updateDeskApi(d)))
+                : Promise.resolve<Desk[]>([]),
+              deletedDeskIds.length > 0
+                ? Promise.all(deletedDeskIds.map(id => deleteDeskApi(id)))
+                : Promise.resolve<void[]>([]),
+              elements !== undefined
+                ? updateFloorElementsApi(locationId, floorId, elements)
+                : Promise.resolve<Floor | null>(null),
+            ]);
+
+          return { positionResults, createdResults, updatedResults, updatedFloor };
+        },
+        () => {
+          setDesks(previousDesks);
+          setBookings(previousBookings);
+          setLocations(previousLocations);
+        }
+      );
+
+      if (!result) {
+        return false;
+      }
+
+      const savedById = new Map<string, Desk>();
+      for (const d of result.positionResults ?? []) {
+        savedById.set(d.id, d);
+      }
+      for (const d of result.updatedResults ?? []) {
+        savedById.set(d.id, d);
+      }
+      const createdByClientId = new Map<string, Desk>();
+      for (const entry of result.createdResults ?? []) {
+        createdByClientId.set(entry.clientId, entry.saved);
+      }
+
+      if (savedById.size > 0 || createdByClientId.size > 0) {
+        setDesks(prev =>
+          prev.map(d => createdByClientId.get(d.id) ?? savedById.get(d.id) ?? d)
+        );
+      }
+
+      if (result.updatedFloor) {
+        const savedFloor = result.updatedFloor;
+        setLocations(prev =>
+          prev.map(loc =>
+            loc.id === locationId
+              ? {
+                  ...loc,
+                  floors: loc.floors.map(fl => (fl.id === floorId ? savedFloor : fl)),
+                }
+              : loc
+          )
+        );
+      }
+
+      bumpDataVersion();
+      return true;
+    },
+    [setDesks, setBookings, setLocations, runAuthenticatedApi, bumpDataVersion]
+  );
+
   const resetToDefaults = useCallback(() => {
     setSelectedDate(getTodayIsoDate());
     setSelectedSlot('full_day');
@@ -406,6 +557,7 @@ export function useAdminWorkspaceActions({
     updateDeskPosition,
     batchUpdateDeskPositions,
     updateFloorElements,
+    saveFloorLayout,
     resetToDefaults,
   };
 }

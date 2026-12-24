@@ -108,6 +108,7 @@ function createDeskContextMock(
     updateDeskPosition: vi.fn(),
     batchUpdateDeskPositions: vi.fn(),
     updateFloorElements: vi.fn(),
+    saveFloorLayout: vi.fn(async () => true),
     getUserStats: vi.fn(() => mockStats),
     getDeskAvailability: vi.fn(() => ({
       morning: true,
