@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using BookingApi.Auth;
 using BookingApi.Data;
 using BookingApi.Models;
@@ -160,19 +161,36 @@ public static class LocationsEndpoints
             }
 
             var previousFloorNames = existing.Floors.ToDictionary(f => f.Id, f => f.Name, StringComparer.Ordinal);
-            foreach (var floor in normalized.Floors)
-            {
-                if (previousFloorNames.TryGetValue(floor.Id, out var prevName) &&
+            var renamedFloors = normalized.Floors
+                .Where(floor =>
+                    previousFloorNames.TryGetValue(floor.Id, out var prevName) &&
                     !string.Equals(prevName, floor.Name, StringComparison.Ordinal))
+                .ToList();
+
+            if (renamedFloors.Count > 0)
+            {
+                var parameters = new object[1 + renamedFloors.Count * 2];
+                parameters[0] = id;
+
+                var caseClauses = new StringBuilder();
+                var inPlaceholders = new List<string>(renamedFloors.Count);
+                for (var i = 0; i < renamedFloors.Count; i++)
                 {
-                    var floorId = floor.Id;
-                    var floorName = floor.Name;
-                    await db.Bookings
-                        .Where(b => b.LocationId == id && b.FloorId == floorId)
-                        .ExecuteUpdateAsync(setters => setters
-                            .SetProperty(b => b.FloorName, floorName),
-                            cancellationToken);
+                    var floorIdParamIdx = 1 + i * 2;
+                    var floorNameParamIdx = 2 + i * 2;
+                    parameters[floorIdParamIdx] = renamedFloors[i].Id;
+                    parameters[floorNameParamIdx] = renamedFloors[i].Name;
+                    caseClauses.Append($" WHEN {{{floorIdParamIdx}}} THEN {{{floorNameParamIdx}}}");
+                    inPlaceholders.Add($"{{{floorIdParamIdx}}}");
                 }
+
+                var sql = $$"""
+                    UPDATE "Bookings"
+                    SET "FloorName" = CASE "FloorId"{{caseClauses}} ELSE "FloorName" END
+                    WHERE "LocationId" = {0} AND "FloorId" IN ({{string.Join(", ", inPlaceholders)}})
+                    """;
+
+                await db.Database.ExecuteSqlRawAsync(sql, parameters, cancellationToken);
             }
 
             await tx.CommitAsync(cancellationToken);

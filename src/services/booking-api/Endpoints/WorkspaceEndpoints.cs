@@ -18,6 +18,7 @@ public static class WorkspaceEndpoints
         group.MapGet("/analytics", async (
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             CancellationToken cancellationToken,
             string? locationId = null,
             string? selectedDate = null,
@@ -63,7 +64,7 @@ public static class WorkspaceEndpoints
             if (!string.IsNullOrWhiteSpace(locationId))
             {
                 var loc = locationId.Trim();
-                var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
+                var caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
 
                 var desks = await db.Desks
                     .AsNoTracking()

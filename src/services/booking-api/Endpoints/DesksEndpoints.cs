@@ -173,6 +173,7 @@ public static class DesksEndpoints
         group.MapGet("/availability", async (
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             CancellationToken cancellationToken,
             string? date = null,
             string? locationId = null,
@@ -185,7 +186,10 @@ public static class DesksEndpoints
             IQueryable<Desk> deskQuery = db.Desks.AsNoTracking();
             IQueryable<Booking> bookingQuery = db.Bookings
                 .AsNoTracking()
-                .Where(b => b.Date == targetDate);
+                .Where(b =>
+                    b.Date == targetDate &&
+                    b.Status != BookingStatus.Cancelled &&
+                    b.Status != BookingStatus.Rejected);
 
             if (!string.IsNullOrWhiteSpace(locationId))
             {
@@ -201,18 +205,36 @@ public static class DesksEndpoints
                 bookingQuery = bookingQuery.Where(b => b.FloorId == flr);
             }
 
-            var desks = await deskQuery.ToListAsync(cancellationToken);
+            var desks = await deskQuery
+                .Select(d => new BookingDomainRules.DeskAvailabilityDescriptor(
+                    d.Id,
+                    d.AllocationType,
+                    d.DesignatedUserId,
+                    d.DesignatedUserName,
+                    d.DesignatedDepartment,
+                    d.RequiresApproval))
+                .ToListAsync(cancellationToken);
+
             if (desks.Count == 0)
             {
                 return Results.Ok(new Dictionary<string, SlotAvailability>());
             }
 
-            var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
-            var bookingsOnDate = await bookingQuery.ToListAsync(cancellationToken);
+            User? caller = desks.Any(d => d.AllocationType == DeskAllocationType.Designated)
+                ? await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken)
+                : null;
+
+            var bookingsOnDate = await bookingQuery
+                .Select(b => new BookingDomainRules.BookingSlotProjection(
+                    b.DeskId,
+                    b.Slot,
+                    b.UserName,
+                    b.UserDepartment))
+                .ToListAsync(cancellationToken);
 
             var bookingsByDesk = bookingsOnDate
                 .GroupBy(b => b.DeskId, StringComparer.Ordinal)
-                .ToDictionary(g => g.Key, g => (IEnumerable<Booking>)g, StringComparer.Ordinal);
+                .ToDictionary(g => g.Key, g => (IEnumerable<BookingDomainRules.BookingSlotProjection>)g, StringComparer.Ordinal);
 
             var result = new Dictionary<string, SlotAvailability>(desks.Count, StringComparer.Ordinal);
             foreach (var desk in desks)
@@ -247,9 +269,21 @@ public static class DesksEndpoints
             string? date,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
-            var targetDesk = await db.Desks.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+            var targetDesk = await db.Desks
+                .AsNoTracking()
+                .Where(d => d.Id == id)
+                .Select(d => new BookingDomainRules.DeskAvailabilityDescriptor(
+                    d.Id,
+                    d.AllocationType,
+                    d.DesignatedUserId,
+                    d.DesignatedUserName,
+                    d.DesignatedDepartment,
+                    d.RequiresApproval))
+                .FirstOrDefaultAsync(cancellationToken);
+
             if (targetDesk is null)
             {
                 return Results.NotFound(new { message = $"Desk '{id}' not found." });
@@ -258,11 +292,23 @@ public static class DesksEndpoints
             var targetDate = string.IsNullOrWhiteSpace(date)
                 ? BookingDomainRules.GetTodayUtcDateString()
                 : date.Trim();
-            var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
+
+            User? caller = targetDesk.AllocationType == DeskAllocationType.Designated
+                ? await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken)
+                : null;
 
             var deskBookings = await db.Bookings
                 .AsNoTracking()
-                .Where(b => b.DeskId == id && b.Date == targetDate)
+                .Where(b =>
+                    b.DeskId == id &&
+                    b.Date == targetDate &&
+                    b.Status != BookingStatus.Cancelled &&
+                    b.Status != BookingStatus.Rejected)
+                .Select(b => new BookingDomainRules.BookingSlotProjection(
+                    b.DeskId,
+                    b.Slot,
+                    b.UserName,
+                    b.UserDepartment))
                 .ToListAsync(cancellationToken);
 
             var availability = BookingDomainRules.ComputeDeskAvailability(targetDesk, deskBookings, caller);
