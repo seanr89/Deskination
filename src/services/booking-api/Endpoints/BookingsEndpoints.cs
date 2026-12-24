@@ -214,6 +214,7 @@ public static class BookingsEndpoints
             CreateBookingRequest request,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -266,13 +267,21 @@ public static class BookingsEndpoints
                 ));
             }
 
-            var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
+            var caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
             var targetDate = parsedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-            var deskBookingsOnDate = await db.Bookings
+            var activeBookingsOnDate = await db.Bookings
                 .AsNoTracking()
-                .Where(b => b.DeskId == targetDesk.Id && b.Date == targetDate)
+                .Where(b =>
+                    b.Date == targetDate &&
+                    b.Status != BookingStatus.Cancelled &&
+                    b.Status != BookingStatus.Rejected &&
+                    (b.DeskId == targetDesk.Id || b.UserId == caller.Id))
                 .ToListAsync(cancellationToken);
+
+            var deskBookingsOnDate = activeBookingsOnDate
+                .Where(b => string.Equals(b.DeskId, targetDesk.Id, StringComparison.Ordinal))
+                .ToList();
 
             var availability = BookingDomainRules.ComputeDeskAvailability(targetDesk, deskBookingsOnDate, caller);
             var isApprovalRequest = request.IsApprovalRequest == true ||
@@ -291,7 +300,6 @@ public static class BookingsEndpoints
 
             // 3. Desk Slot Conflict Check
             var hasDeskConflict = deskBookingsOnDate
-                .Where(b => BookingDomainRules.IsActiveBooking(b.Status))
                 .Any(b => BookingDomainRules.SlotsOverlap(b.Slot, request.Slot));
 
             if (hasDeskConflict)
@@ -310,13 +318,8 @@ public static class BookingsEndpoints
             }
 
             // 4. User Double-Booking Prevention
-            var userBookingsOnDate = await db.Bookings
-                .AsNoTracking()
-                .Where(b => b.UserId == caller.Id && b.Date == targetDate)
-                .ToListAsync(cancellationToken);
-
-            var userConflict = userBookingsOnDate
-                .Where(b => BookingDomainRules.IsActiveBooking(b.Status))
+            var userConflict = activeBookingsOnDate
+                .Where(b => string.Equals(b.UserId, caller.Id, StringComparison.Ordinal))
                 .FirstOrDefault(b => BookingDomainRules.SlotsOverlap(b.Slot, request.Slot));
 
             if (userConflict is not null)
@@ -388,17 +391,18 @@ public static class BookingsEndpoints
             UpdateBookingRequest request,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-            var existing = await db.Bookings.FindAsync([id], cancellationToken);
+            var existing = await db.Bookings.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
             if (existing is null)
             {
                 return Results.NotFound(new { message = $"Booking '{id}' not found." });
             }
 
-            var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
+            var caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
             if (!caller.Role.HasAdminPrivileges() && !string.Equals(existing.UserId, caller.Id, StringComparison.OrdinalIgnoreCase))
             {
                 return Results.Forbid();
@@ -407,13 +411,19 @@ public static class BookingsEndpoints
             var targetSlot = request.Slot ?? existing.Slot;
             if (targetSlot != existing.Slot && BookingDomainRules.IsActiveBooking(existing.Status))
             {
-                var otherDeskBookings = await db.Bookings
+                var conflictingBookings = await db.Bookings
                     .AsNoTracking()
-                    .Where(b => b.DeskId == existing.DeskId && b.Date == existing.Date && b.Id != existing.Id)
+                    .Where(b =>
+                        b.Date == existing.Date &&
+                        b.Id != existing.Id &&
+                        b.Status != BookingStatus.Cancelled &&
+                        b.Status != BookingStatus.Rejected &&
+                        (b.DeskId == existing.DeskId || b.UserId == existing.UserId))
+                    .Select(b => new { b.DeskId, b.UserId, b.Slot, b.DeskCode })
                     .ToListAsync(cancellationToken);
 
-                var conflict = otherDeskBookings
-                    .Where(b => BookingDomainRules.IsActiveBooking(b.Status))
+                var conflict = conflictingBookings
+                    .Where(b => string.Equals(b.DeskId, existing.DeskId, StringComparison.Ordinal))
                     .Any(b => BookingDomainRules.SlotsOverlap(b.Slot, targetSlot));
 
                 if (conflict)
@@ -421,13 +431,8 @@ public static class BookingsEndpoints
                     return Results.Conflict(new { message = "Requested time slot conflicts with an existing booking on this desk." });
                 }
 
-                var otherUserBookings = await db.Bookings
-                    .AsNoTracking()
-                    .Where(b => b.UserId == existing.UserId && b.Date == existing.Date && b.Id != existing.Id)
-                    .ToListAsync(cancellationToken);
-
-                var userConflict = otherUserBookings
-                    .Where(b => BookingDomainRules.IsActiveBooking(b.Status))
+                var userConflict = conflictingBookings
+                    .Where(b => string.Equals(b.UserId, existing.UserId, StringComparison.Ordinal))
                     .FirstOrDefault(b => BookingDomainRules.SlotsOverlap(b.Slot, targetSlot));
 
                 if (userConflict is not null)
@@ -439,16 +444,21 @@ public static class BookingsEndpoints
                 }
             }
 
+            var updatedNotes = request.Notes ?? existing.Notes;
+
+            await db.Bookings
+                .Where(b => b.Id == id)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(b => b.Slot, targetSlot)
+                    .SetProperty(b => b.Notes, updatedNotes),
+                    cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+
             var updated = existing with
             {
                 Slot = targetSlot,
-                Notes = request.Notes ?? existing.Notes
+                Notes = updatedNotes
             };
-
-            db.Entry(existing).State = EntityState.Detached;
-            db.Bookings.Update(updated);
-            await db.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
 
             return Results.Ok(updated);
         })
@@ -461,9 +471,10 @@ public static class BookingsEndpoints
             string? reason,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
-            return await CancelBookingInternalAsync(id, reason, principal, db, cancellationToken);
+            return await CancelBookingInternalAsync(id, reason, principal, db, userContext, cancellationToken);
         })
         .RequireRateLimiting(RateLimitPolicies.BookingMutations)
         .WithName("DeleteCancelBooking")
@@ -475,10 +486,11 @@ public static class BookingsEndpoints
             string? reason,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
             var effectiveReason = request?.Reason ?? reason;
-            return await CancelBookingInternalAsync(id, effectiveReason, principal, db, cancellationToken);
+            return await CancelBookingInternalAsync(id, effectiveReason, principal, db, userContext, cancellationToken);
         })
         .RequireRateLimiting(RateLimitPolicies.BookingMutations)
         .WithName("CancelBooking")
@@ -488,15 +500,16 @@ public static class BookingsEndpoints
             string id,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
-            var existing = await db.Bookings.FindAsync([id], cancellationToken);
+            var existing = await db.Bookings.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
             if (existing is null)
             {
                 return Results.NotFound(new { message = $"Booking '{id}' not found." });
             }
 
-            var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
+            var caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
             if (!caller.Role.HasAdminPrivileges() && !string.Equals(existing.UserId, caller.Id, StringComparison.OrdinalIgnoreCase))
             {
                 return Results.Forbid();
@@ -507,15 +520,24 @@ public static class BookingsEndpoints
                 return Results.BadRequest(new { message = $"Only confirmed bookings can be checked into (current status: {existing.Status})." });
             }
 
+            var checkInAt = DateTimeOffset.UtcNow.ToString("O");
+            var affected = await db.Bookings
+                .Where(b => b.Id == id && b.Status == BookingStatus.Confirmed)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(b => b.Status, BookingStatus.CheckedIn)
+                    .SetProperty(b => b.CheckInAt, checkInAt),
+                    cancellationToken);
+
+            if (affected == 0)
+            {
+                return Results.BadRequest(new { message = $"Only confirmed bookings can be checked into (booking '{id}' status changed)." });
+            }
+
             var updated = existing with
             {
                 Status = BookingStatus.CheckedIn,
-                CheckInAt = DateTimeOffset.UtcNow.ToString("O")
+                CheckInAt = checkInAt
             };
-
-            db.Entry(existing).State = EntityState.Detached;
-            db.Bookings.Update(updated);
-            await db.SaveChangesAsync(cancellationToken);
 
             return Results.Ok(updated);
         })
@@ -528,11 +550,12 @@ public static class BookingsEndpoints
             ApproveBookingRequest? request,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-            var existing = await db.Bookings.FindAsync([id], cancellationToken);
+            var existing = await db.Bookings.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
             if (existing is null)
             {
                 return Results.NotFound(new { message = $"Booking '{id}' not found." });
@@ -543,13 +566,19 @@ public static class BookingsEndpoints
                 return Results.BadRequest(new { message = $"Only pending_approval bookings can be approved (current status: {existing.Status})." });
             }
 
-            var otherDeskBookings = await db.Bookings
+            var conflictingBookings = await db.Bookings
                 .AsNoTracking()
-                .Where(b => b.DeskId == existing.DeskId && b.Date == existing.Date && b.Id != existing.Id)
+                .Where(b =>
+                    b.Date == existing.Date &&
+                    b.Id != existing.Id &&
+                    b.Status != BookingStatus.Cancelled &&
+                    b.Status != BookingStatus.Rejected &&
+                    (b.DeskId == existing.DeskId || b.UserId == existing.UserId))
+                .Select(b => new { b.DeskId, b.UserId, b.Slot })
                 .ToListAsync(cancellationToken);
 
-            var hasDeskConflict = otherDeskBookings
-                .Where(b => BookingDomainRules.IsActiveBooking(b.Status))
+            var hasDeskConflict = conflictingBookings
+                .Where(b => string.Equals(b.DeskId, existing.DeskId, StringComparison.Ordinal))
                 .Any(b => BookingDomainRules.SlotsOverlap(b.Slot, existing.Slot));
 
             if (hasDeskConflict)
@@ -557,13 +586,8 @@ public static class BookingsEndpoints
                 return Results.Conflict(new { message = "Requested time slot conflicts with an existing booking on this desk." });
             }
 
-            var otherUserBookings = await db.Bookings
-                .AsNoTracking()
-                .Where(b => b.UserId == existing.UserId && b.Date == existing.Date && b.Id != existing.Id)
-                .ToListAsync(cancellationToken);
-
-            var hasUserConflict = otherUserBookings
-                .Where(b => BookingDomainRules.IsActiveBooking(b.Status))
+            var hasUserConflict = conflictingBookings
+                .Where(b => string.Equals(b.UserId, existing.UserId, StringComparison.Ordinal))
                 .Any(b => BookingDomainRules.SlotsOverlap(b.Slot, existing.Slot));
 
             if (hasUserConflict)
@@ -571,21 +595,36 @@ public static class BookingsEndpoints
                 return Results.Conflict(new { message = "User already has an active overlapping booking on this date." });
             }
 
-            var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
+            var caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
+            var reviewedAt = DateTimeOffset.UtcNow.ToString("O");
+            var reviewNotes = !string.IsNullOrWhiteSpace(request?.Note)
+                ? request.Note.Trim()
+                : "Approved by office manager";
+
+            var affected = await db.Bookings
+                .Where(b => b.Id == id && b.Status == BookingStatus.PendingApproval)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(b => b.Status, BookingStatus.Confirmed)
+                    .SetProperty(b => b.ReviewedBy, caller.Name)
+                    .SetProperty(b => b.ReviewedAt, reviewedAt)
+                    .SetProperty(b => b.ReviewNotes, reviewNotes),
+                    cancellationToken);
+
+            if (affected == 0)
+            {
+                await tx.RollbackAsync(cancellationToken);
+                return Results.BadRequest(new { message = $"Only pending_approval bookings can be approved (booking '{id}' status changed)." });
+            }
+
+            await tx.CommitAsync(cancellationToken);
+
             var updated = existing with
             {
                 Status = BookingStatus.Confirmed,
                 ReviewedBy = caller.Name,
-                ReviewedAt = DateTimeOffset.UtcNow.ToString("O"),
-                ReviewNotes = !string.IsNullOrWhiteSpace(request?.Note)
-                    ? request.Note.Trim()
-                    : "Approved by office manager"
+                ReviewedAt = reviewedAt,
+                ReviewNotes = reviewNotes
             };
-
-            db.Entry(existing).State = EntityState.Detached;
-            db.Bookings.Update(updated);
-            await db.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
 
             return Results.Ok(updated);
         })
@@ -599,9 +638,10 @@ public static class BookingsEndpoints
             RejectBookingRequest? request,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
-            var existing = await db.Bookings.FindAsync([id], cancellationToken);
+            var existing = await db.Bookings.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
             if (existing is null)
             {
                 return Results.NotFound(new { message = $"Booking '{id}' not found." });
@@ -612,20 +652,33 @@ public static class BookingsEndpoints
                 return Results.BadRequest(new { message = $"Only pending_approval bookings can be rejected (current status: {existing.Status})." });
             }
 
-            var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
+            var caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
+            var reviewedAt = DateTimeOffset.UtcNow.ToString("O");
+            var reviewNotes = !string.IsNullOrWhiteSpace(request?.Reason)
+                ? request.Reason.Trim()
+                : "Declined by office manager";
+
+            var affected = await db.Bookings
+                .Where(b => b.Id == id && b.Status == BookingStatus.PendingApproval)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(b => b.Status, BookingStatus.Rejected)
+                    .SetProperty(b => b.ReviewedBy, caller.Name)
+                    .SetProperty(b => b.ReviewedAt, reviewedAt)
+                    .SetProperty(b => b.ReviewNotes, reviewNotes),
+                    cancellationToken);
+
+            if (affected == 0)
+            {
+                return Results.BadRequest(new { message = $"Only pending_approval bookings can be rejected (booking '{id}' status changed)." });
+            }
+
             var updated = existing with
             {
                 Status = BookingStatus.Rejected,
                 ReviewedBy = caller.Name,
-                ReviewedAt = DateTimeOffset.UtcNow.ToString("O"),
-                ReviewNotes = !string.IsNullOrWhiteSpace(request?.Reason)
-                    ? request.Reason.Trim()
-                    : "Declined by office manager"
+                ReviewedAt = reviewedAt,
+                ReviewNotes = reviewNotes
             };
-
-            db.Entry(existing).State = EntityState.Detached;
-            db.Bookings.Update(updated);
-            await db.SaveChangesAsync(cancellationToken);
 
             return Results.Ok(updated);
         })
@@ -642,15 +695,16 @@ public static class BookingsEndpoints
         string? reason,
         ClaimsPrincipal principal,
         DeskinationDbContext db,
+        RequestUserContext userContext,
         CancellationToken cancellationToken)
     {
-        var existing = await db.Bookings.FindAsync([id], cancellationToken);
+        var existing = await db.Bookings.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
         if (existing is null)
         {
             return Results.NotFound(new { message = $"Booking '{id}' not found." });
         }
 
-        var caller = await principal.ResolveWorkspaceUserAsync(db, cancellationToken: cancellationToken);
+        var caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
         if (!caller.Role.HasAdminPrivileges() && !string.Equals(existing.UserId, caller.Id, StringComparison.OrdinalIgnoreCase))
         {
             return Results.Forbid();
@@ -665,16 +719,26 @@ public static class BookingsEndpoints
             ? $"{(!string.IsNullOrWhiteSpace(existing.Notes) ? existing.Notes + " | " : string.Empty)}Cancellation: {reason.Trim()}"
             : existing.Notes;
 
+        var cancelledAt = DateTimeOffset.UtcNow.ToString("O");
+        var affected = await db.Bookings
+            .Where(b => b.Id == id && b.Status != BookingStatus.Cancelled && b.Status != BookingStatus.Rejected)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(b => b.Status, BookingStatus.Cancelled)
+                .SetProperty(b => b.CancelledAt, cancelledAt)
+                .SetProperty(b => b.Notes, updatedNotes),
+                cancellationToken);
+
+        if (affected == 0)
+        {
+            return Results.BadRequest(new { message = $"Booking '{id}' cannot be cancelled because its status is no longer active." });
+        }
+
         var updated = existing with
         {
             Status = BookingStatus.Cancelled,
-            CancelledAt = DateTimeOffset.UtcNow.ToString("O"),
+            CancelledAt = cancelledAt,
             Notes = updatedNotes
         };
-
-        db.Entry(existing).State = EntityState.Detached;
-        db.Bookings.Update(updated);
-        await db.SaveChangesAsync(cancellationToken);
 
         return Results.Ok(updated);
     }

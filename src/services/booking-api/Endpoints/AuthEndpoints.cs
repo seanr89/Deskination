@@ -1,8 +1,6 @@
 using System.Security.Claims;
 using BookingApi.Auth;
-using BookingApi.Data;
 using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.EntityFrameworkCore;
 
 namespace BookingApi.Endpoints;
 
@@ -41,11 +39,10 @@ public static class AuthEndpoints
 
         authGroup.MapGet("/admin-check", async (
             ClaimsPrincipal user,
-            DeskinationDbContext db,
-            BootstrapOwnerOptions ownerOptions,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
-            var resolved = await user.ResolveAuthenticatedUserAsync(db, ownerOptions, cancellationToken);
+            var resolved = await userContext.ResolveAuthenticatedUserAsync(user, cancellationToken);
             return TypedResults.Ok(new
             {
                 authorized = true,
@@ -61,11 +58,10 @@ public static class AuthEndpoints
 
         authGroup.MapGet("/owner-check", async (
             ClaimsPrincipal user,
-            DeskinationDbContext db,
-            BootstrapOwnerOptions ownerOptions,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
-            var resolved = await user.ResolveAuthenticatedUserAsync(db, ownerOptions, cancellationToken);
+            var resolved = await userContext.ResolveAuthenticatedUserAsync(user, cancellationToken);
             return TypedResults.Ok(new
             {
                 authorized = true,
@@ -84,11 +80,10 @@ public static class AuthEndpoints
 
     private static async Task<Ok<AuthenticatedUserResponse>> GetCurrentUserAsync(
         ClaimsPrincipal user,
-        DeskinationDbContext db,
-        BootstrapOwnerOptions ownerOptions,
+        RequestUserContext userContext,
         CancellationToken cancellationToken)
     {
-        var resolved = await user.ResolveAuthenticatedUserAsync(db, ownerOptions, cancellationToken);
+        var resolved = await userContext.ResolveAuthenticatedUserAsync(user, cancellationToken);
         return TypedResults.Ok(resolved);
     }
 }

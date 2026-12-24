@@ -115,6 +115,7 @@ public static class FirebaseAuthExtensions
                 };
             });
 
+        services.AddScoped<RequestUserContext>();
         services.AddScoped<IAuthorizationHandler, AdminRoleAuthorizationHandler>();
         services.AddScoped<IAuthorizationHandler, OwnerRoleAuthorizationHandler>();
 
@@ -275,6 +276,69 @@ public static class FirebaseAuthExtensions
         );
     }
 
+    public static IReadOnlyList<string> BuildCandidateUserIds(string uid)
+    {
+        var trimmed = uid.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed) ||
+            string.Equals(trimmed, "unknown-uid", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        var prefixed = $"usr-{trimmed}";
+        var prefixedLower = prefixed.ToLowerInvariant();
+        var lower = trimmed.ToLowerInvariant();
+
+        return new[] { prefixed, trimmed, prefixedLower, lower }
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    public static async Task<User?> FindUserByEmailOrIdsAsync(
+        DeskinationDbContext db,
+        string? email,
+        IReadOnlyList<string> candidateIds,
+        CancellationToken cancellationToken = default)
+    {
+        User? matchedUser = null;
+
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            var normalizedEmail = email.Trim().ToLowerInvariant();
+            matchedUser = await db.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Email == normalizedEmail, cancellationToken);
+        }
+
+        if (matchedUser is not null || candidateIds.Count == 0)
+        {
+            return matchedUser;
+        }
+
+        var distinctIds = candidateIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        if (distinctIds.Length == 0)
+        {
+            return null;
+        }
+
+        if (distinctIds.Length == 1)
+        {
+            var targetId = distinctIds[0];
+            return await db.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == targetId, cancellationToken);
+        }
+
+        return await db.Users
+            .AsNoTracking()
+            .FirstOrDefaultAsync(u => distinctIds.Contains(u.Id), cancellationToken);
+    }
+
     public static async Task<AuthenticatedUserResponse> ResolveAuthenticatedUserAsync(
         this ClaimsPrincipal principal,
         DeskinationDbContext db,
@@ -282,37 +346,10 @@ public static class FirebaseAuthExtensions
         CancellationToken cancellationToken = default)
     {
         var uid = (principal.GetFirebaseUid() ?? "unknown-uid").Trim();
-        var prefixedUid = $"usr-{uid}";
-        var prefixedUidLower = prefixedUid.ToLowerInvariant();
-        var normalizedUidLower = uid.ToLowerInvariant();
         var email = principal.GetEmail()?.Trim();
+        var candidateIds = BuildCandidateUserIds(uid);
 
-        User? matchedUser;
-        if (!string.IsNullOrWhiteSpace(email))
-        {
-            var normalizedEmail = email.ToLowerInvariant();
-            matchedUser = await db.Users
-                .AsNoTracking()
-                .FirstOrDefaultAsync(u =>
-                    u.Email == normalizedEmail ||
-                    u.Email == email ||
-                    u.Id == prefixedUid ||
-                    u.Id == uid ||
-                    u.Id == prefixedUidLower ||
-                    u.Id == normalizedUidLower,
-                    cancellationToken);
-        }
-        else
-        {
-            matchedUser = await db.Users
-                .AsNoTracking()
-                .FirstOrDefaultAsync(u =>
-                    u.Id == prefixedUid ||
-                    u.Id == uid ||
-                    u.Id == prefixedUidLower ||
-                    u.Id == normalizedUidLower,
-                    cancellationToken);
-        }
+        var matchedUser = await FindUserByEmailOrIdsAsync(db, email, candidateIds, cancellationToken);
 
         return principal.ToAuthenticatedUserResponse(
             matchedUser is not null ? [matchedUser] : [],
@@ -326,6 +363,42 @@ public static class FirebaseAuthExtensions
         CancellationToken cancellationToken = default)
     {
         var resolved = await principal.ResolveAuthenticatedUserAsync(db, ownerOptions, cancellationToken);
+        return resolved.Profile;
+    }
+}
+
+public sealed class RequestUserContext(
+    DeskinationDbContext db,
+    BootstrapOwnerOptions? ownerOptions = null)
+{
+    private (string Uid, string? NormalizedEmail)? _cacheKey;
+    private AuthenticatedUserResponse? _cachedUser;
+
+    public async Task<AuthenticatedUserResponse> ResolveAuthenticatedUserAsync(
+        ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default)
+    {
+        var uid = (principal.GetFirebaseUid() ?? "unknown-uid").Trim();
+        var email = principal.GetEmail()?.Trim();
+        var normalizedEmail = !string.IsNullOrWhiteSpace(email) ? email.ToLowerInvariant() : null;
+        var key = (uid, normalizedEmail);
+
+        if (_cachedUser is not null && _cacheKey == key)
+        {
+            return _cachedUser;
+        }
+
+        var resolved = await principal.ResolveAuthenticatedUserAsync(db, ownerOptions, cancellationToken);
+        _cacheKey = key;
+        _cachedUser = resolved;
+        return resolved;
+    }
+
+    public async Task<User> ResolveWorkspaceUserAsync(
+        ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default)
+    {
+        var resolved = await ResolveAuthenticatedUserAsync(principal, cancellationToken);
         return resolved.Profile;
     }
 }
@@ -348,6 +421,18 @@ public sealed class AdminRoleAuthorizationHandler(IServiceProvider serviceProvid
         if (context.User.IsAdminUser(ownerOptions))
         {
             context.Succeed(requirement);
+            return;
+        }
+
+        var userContext = serviceProvider.GetService<RequestUserContext>();
+        if (userContext is not null)
+        {
+            var resolved = await userContext.ResolveAuthenticatedUserAsync(context.User);
+            if (resolved.Role.HasAdminPrivileges())
+            {
+                context.Succeed(requirement);
+            }
+
             return;
         }
 
@@ -381,6 +466,18 @@ public sealed class OwnerRoleAuthorizationHandler(IServiceProvider serviceProvid
         if (context.User.IsOwnerUser(ownerOptions))
         {
             context.Succeed(requirement);
+            return;
+        }
+
+        var userContext = serviceProvider.GetService<RequestUserContext>();
+        if (userContext is not null)
+        {
+            var resolved = await userContext.ResolveAuthenticatedUserAsync(context.User);
+            if (resolved.Role == Role.Owner)
+            {
+                context.Succeed(requirement);
+            }
+
             return;
         }
 

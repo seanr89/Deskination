@@ -107,11 +107,10 @@ public static class UsersEndpoints
 
         group.MapGet("/me", async (
             ClaimsPrincipal principal,
-            DeskinationDbContext db,
-            BootstrapOwnerOptions ownerOptions,
+            RequestUserContext userContext,
             CancellationToken cancellationToken) =>
         {
-            var profile = await principal.ResolveWorkspaceUserAsync(db, ownerOptions, cancellationToken);
+            var profile = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
             return Results.Ok(profile);
         })
         .WithName("GetCurrentUserProfile")
@@ -132,37 +131,15 @@ public static class UsersEndpoints
             var serverRole = principal.ResolveRole(ownerOptions);
 
             var prefixedUid = $"usr-{uid}";
-            var prefixedUidLower = prefixedUid.ToLowerInvariant();
-            var uidLower = uid.ToLowerInvariant();
+            var candidateIds = FirebaseAuthExtensions.BuildCandidateUserIds(uid);
 
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-            User? existing;
-            if (!string.IsNullOrWhiteSpace(principalEmail))
-            {
-                var emailLower = principalEmail.ToLowerInvariant();
-                existing = await db.Users
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(u =>
-                        u.Email == emailLower ||
-                        u.Email == principalEmail ||
-                        u.Id == prefixedUid ||
-                        u.Id == uid ||
-                        u.Id == prefixedUidLower ||
-                        u.Id == uidLower,
-                        cancellationToken);
-            }
-            else
-            {
-                existing = await db.Users
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(u =>
-                        u.Id == prefixedUid ||
-                        u.Id == uid ||
-                        u.Id == prefixedUidLower ||
-                        u.Id == uidLower,
-                        cancellationToken);
-            }
+            var existing = await FirebaseAuthExtensions.FindUserByEmailOrIdsAsync(
+                db,
+                principalEmail,
+                candidateIds,
+                cancellationToken);
 
             var isBootstrapOwner =
                 string.Equals(callerEmail, ownerOptions.NormalizedEmail, StringComparison.OrdinalIgnoreCase) ||
@@ -210,6 +187,7 @@ public static class UsersEndpoints
             CreateUserRequest request,
             ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
             BootstrapOwnerOptions ownerOptions,
             CancellationToken cancellationToken) =>
         {
@@ -226,26 +204,19 @@ public static class UsersEndpoints
                 ? request.Id.Trim()
                 : null;
             var requestedIdLower = requestedId?.ToLowerInvariant();
+            IReadOnlyList<string> candidateIds = requestedId is not null && requestedIdLower is not null
+                ? new[] { requestedId, requestedIdLower }.Distinct(StringComparer.Ordinal).ToArray()
+                : [];
 
-            var caller = await principal.ResolveWorkspaceUserAsync(db, ownerOptions, cancellationToken);
+            var caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
 
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-            var existing = requestedId is not null && requestedIdLower is not null
-                ? await db.Users
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(u =>
-                        u.Email == emailLower ||
-                        u.Email == trimmedEmail ||
-                        u.Id == requestedId ||
-                        u.Id == requestedIdLower,
-                        cancellationToken)
-                : await db.Users
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(u =>
-                        u.Email == emailLower ||
-                        u.Email == trimmedEmail,
-                        cancellationToken);
+            var existing = await FirebaseAuthExtensions.FindUserByEmailOrIdsAsync(
+                db,
+                trimmedEmail,
+                candidateIds,
+                cancellationToken);
 
             var isBootstrapOwnerTarget =
                 string.Equals(emailLower, ownerOptions.NormalizedEmail, StringComparison.OrdinalIgnoreCase) ||

@@ -138,10 +138,43 @@ public static class BookingDomainRules
     public static bool IsActiveBooking(BookingStatus status) =>
         status != BookingStatus.Cancelled && status != BookingStatus.Rejected;
 
+    public sealed record DeskAvailabilityDescriptor(
+        string Id,
+        DeskAllocationType? AllocationType,
+        string? DesignatedUserId,
+        string? DesignatedUserName,
+        string? DesignatedDepartment,
+        bool? RequiresApproval
+    );
+
+    public sealed record BookingSlotProjection(
+        string DeskId,
+        SlotType Slot,
+        string UserName,
+        string UserDepartment
+    );
+
     public static SlotAvailability ComputeDeskAvailability(
         Desk targetDesk,
         IEnumerable<Booking> deskBookingsOnDate,
-        User caller)
+        User caller) =>
+        ComputeDeskAvailability(
+            new DeskAvailabilityDescriptor(
+                targetDesk.Id,
+                targetDesk.AllocationType,
+                targetDesk.DesignatedUserId,
+                targetDesk.DesignatedUserName,
+                targetDesk.DesignatedDepartment,
+                targetDesk.RequiresApproval),
+            deskBookingsOnDate
+                .Where(b => IsActiveBooking(b.Status))
+                .Select(b => new BookingSlotProjection(b.DeskId, b.Slot, b.UserName, b.UserDepartment)),
+            caller);
+
+    public static SlotAvailability ComputeDeskAvailability(
+        DeskAvailabilityDescriptor targetDesk,
+        IEnumerable<BookingSlotProjection> activeDeskBookings,
+        User? caller)
     {
         var isDesignatedToOther = false;
         string? designatedUser = null;
@@ -150,13 +183,13 @@ public static class BookingDomainRules
         if (targetDesk.AllocationType == DeskAllocationType.Designated)
         {
             if (!string.IsNullOrWhiteSpace(targetDesk.DesignatedUserId) &&
-                !string.Equals(targetDesk.DesignatedUserId, caller.Id, StringComparison.OrdinalIgnoreCase))
+                (caller is null || !string.Equals(targetDesk.DesignatedUserId, caller.Id, StringComparison.OrdinalIgnoreCase)))
             {
                 isDesignatedToOther = true;
                 designatedUser = targetDesk.DesignatedUserName;
             }
             else if (!string.IsNullOrWhiteSpace(targetDesk.DesignatedDepartment) &&
-                     !string.Equals(targetDesk.DesignatedDepartment, caller.Department, StringComparison.OrdinalIgnoreCase))
+                     (caller is null || !string.Equals(targetDesk.DesignatedDepartment, caller.Department, StringComparison.OrdinalIgnoreCase)))
             {
                 isDesignatedToOther = true;
                 designatedUser = targetDesk.DesignatedDepartment;
@@ -176,7 +209,7 @@ public static class BookingDomainRules
         BookedBySlotInfo? afternoonBy = null;
         BookedBySlotInfo? fullDayBy = null;
 
-        foreach (var b in deskBookingsOnDate.Where(b => IsActiveBooking(b.Status)))
+        foreach (var b in activeDeskBookings)
         {
             var slotInfo = new BookedBySlotInfo(b.UserName, b.UserDepartment);
             if (b.Slot == SlotType.FullDay)

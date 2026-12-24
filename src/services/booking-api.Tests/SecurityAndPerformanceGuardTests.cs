@@ -20,7 +20,7 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
         RegexOptions.Compiled | RegexOptions.Multiline);
 
     private static readonly Regex AsyncDbQueryCallRegex = new(
-        @"\.(FindAsync|FirstOrDefaultAsync|ToListAsync|CountAsync)\s*\(",
+        @"\.(FindAsync|FirstOrDefaultAsync|SingleOrDefaultAsync|AnyAsync|ToListAsync|CountAsync|ExecuteUpdateAsync|ExecuteDeleteAsync|ExecuteSqlRawAsync|ExecuteSqlInterpolatedAsync)\s*\(",
         RegexOptions.Compiled);
 
     private static readonly Regex LoopKeywordRegex = new(
@@ -196,6 +196,18 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
         }
 
         Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    [Theory]
+    [InlineData("await db.Bookings.Where(b => b.Id == id).ExecuteUpdateAsync(s => s, ct);")]
+    [InlineData("await db.Bookings.Where(b => b.Id == id).ExecuteDeleteAsync(ct);")]
+    [InlineData("await db.Database.ExecuteSqlRawAsync(sql, args, ct);")]
+    [InlineData("await db.Database.ExecuteSqlInterpolatedAsync($\"DELETE FROM x\", ct);")]
+    [InlineData("await db.Users.AnyAsync(u => u.Id == id, ct);")]
+    [InlineData("await db.Users.SingleOrDefaultAsync(u => u.Id == id, ct);")]
+    public void LoopDbQueryRegex_FlagsBulkAndExistenceOperations(string snippet)
+    {
+        Assert.Matches(AsyncDbQueryCallRegex, snippet);
     }
 
     [Fact]
