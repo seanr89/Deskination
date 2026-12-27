@@ -263,14 +263,23 @@ public static class UsersEndpoints
             DeskinationDbContext db,
             CancellationToken cancellationToken,
             string? referenceDate = null,
-            string? month = null) =>
+            string? month = null,
+            string? sinceDate = null) =>
         {
-            var userBookings = await db.Bookings
-                .AsNoTracking()
-                .Where(b => b.UserId == id)
-                .ToListAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(sinceDate) &&
+                !BookingDomainRules.TryParseIsoDate(sinceDate, out _))
+            {
+                return Results.BadRequest(new { message = "sinceDate must be a valid YYYY-MM-DD date." });
+            }
 
-            var stats = BookingDomainRules.ComputeUserStats(userBookings, referenceDate, month);
+            var stats = await BookingAnalyticsQueries.ComputeUserStatsAsync(
+                db,
+                id,
+                referenceDate,
+                month,
+                sinceDate,
+                cancellationToken);
+
             return Results.Ok(stats);
         })
         .WithName("GetUserStats")

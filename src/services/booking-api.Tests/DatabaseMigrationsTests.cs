@@ -70,6 +70,42 @@ public sealed class DatabaseMigrationsTests
         Assert.Contains("IX_Bookings_UserName_Trgm", script);
         Assert.Contains("IX_Bookings_ApprovalReason_Trgm", script);
         Assert.Contains("IX_Users_Name_Trgm", script);
+        Assert.Contains("IX_Bookings_LocationId_Date_Analytics", script);
+        Assert.Contains("IX_Bookings_UserId_Date_Analytics", script);
+        Assert.Contains("INCLUDE (\"Status\", \"DeskId\", \"Slot\")", script);
+        Assert.Contains("INCLUDE (\"Status\", \"DeskId\", \"DeskCode\", \"DeskName\", \"Slot\")", script);
+    }
+
+    [Fact]
+    public void DeskinationDbContext_PostgreSqlAnalyticsQueries_TranslateToSqlAggregations()
+    {
+        using var db = new DeskinationDbContextFactory().CreateDbContext([]);
+
+        var occupancySql = BookingAnalyticsQueries
+            .BuildOccupancyRangeQuery(db, "loc-london", "2026-10-01", "2026-10-30")
+            .ToQueryString();
+
+        Assert.Contains("GROUP BY", occupancySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("COUNT(DISTINCT", occupancySql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"Notes\"", occupancySql, StringComparison.Ordinal);
+
+        var userQuery = db.Bookings.AsNoTracking().Where(b => b.UserId == "usr-sarah");
+
+        var summarySql = BookingAnalyticsQueries
+            .BuildUserStatsSummaryQuery(userQuery, "2026-10-25")
+            .ToQueryString();
+
+        Assert.Contains("COUNT(", summarySql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"Notes\"", summarySql, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"ApprovalReason\"", summarySql, StringComparison.Ordinal);
+
+        var topDeskSql = BookingAnalyticsQueries
+            .BuildMostCommonDeskQuery(userQuery)
+            .ToQueryString();
+
+        Assert.Contains("GROUP BY", topDeskSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ORDER BY", topDeskSql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"Notes\"", topDeskSql, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -64,35 +64,105 @@ public static class WorkspaceEndpoints
             if (!string.IsNullOrWhiteSpace(locationId))
             {
                 var loc = locationId.Trim();
-                var caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
 
                 var desks = await db.Desks
                     .AsNoTracking()
                     .Where(d => d.LocationId == loc)
+                    .Select(d => new
+                    {
+                        d.Status,
+                        Descriptor = new BookingDomainRules.DeskAvailabilityDescriptor(
+                            d.Id,
+                            d.AllocationType,
+                            d.DesignatedUserId,
+                            d.DesignatedUserName,
+                            d.DesignatedDepartment,
+                            d.RequiresApproval)
+                    })
                     .ToListAsync(cancellationToken);
 
                 var activeDesksCount = desks.Count(d => d.Status == DeskStatus.Active);
 
-                var minDateIso = string.CompareOrdinal(selectedIso, todayIso) < 0 ? selectedIso : todayIso;
-                var maxDateIso = string.CompareOrdinal(selectedIso, rangeEndIso) > 0 ? selectedIso : rangeEndIso;
-                if (string.CompareOrdinal(tomorrowIso, maxDateIso) > 0)
+                User? caller = null;
+                if (desks.Any(d => d.Descriptor.AllocationType == DeskAllocationType.Designated))
                 {
-                    maxDateIso = tomorrowIso;
+                    caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
                 }
 
-                var locationBookings = desks.Count > 0
+                // 1. Occupancy counts aggregated directly in SQL (at most one row per date, <= 91 rows).
+                Dictionary<string, int> bookedCountByDate;
+                if (activeDesksCount > 0)
+                {
+                    bookedCountByDate = await BookingAnalyticsQueries.GetBookedDeskCountsByDateAsync(
+                        db,
+                        loc,
+                        todayIso,
+                        rangeEndIso,
+                        extraDateIso: selectedIso,
+                        cancellationToken: cancellationToken);
+                }
+                else
+                {
+                    bookedCountByDate = new Dictionary<string, int>(StringComparer.Ordinal);
+                }
+
+                for (var d = today; d <= rangeEnd; d = d.AddDays(1))
+                {
+                    var iso = d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    occupancyByDate[iso] = BuildOccupancyResponse(activeDesksCount, bookedCountByDate.GetValueOrDefault(iso, 0));
+                }
+
+                if (!occupancyByDate.ContainsKey(selectedIso))
+                {
+                    occupancyByDate[selectedIso] = BuildOccupancyResponse(activeDesksCount, bookedCountByDate.GetValueOrDefault(selectedIso, 0));
+                }
+
+                // 2. Active bookings only for the 1-2 colleague dates (todayIso, selectedIso).
+                var colleagueDates = new[] { todayIso, selectedIso }
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
+
+                var colleagueBookings = desks.Count > 0
                     ? await db.Bookings
                         .AsNoTracking()
                         .Where(b =>
                             b.LocationId == loc &&
-                            b.Date.CompareTo(minDateIso) >= 0 &&
-                            b.Date.CompareTo(maxDateIso) <= 0)
+                            colleagueDates.Contains(b.Date) &&
+                            b.Status != BookingStatus.Cancelled &&
+                            b.Status != BookingStatus.Rejected)
                         .ToListAsync(cancellationToken)
                     : [];
 
-                var bookingsByDate = locationBookings
+                var colleaguesGroupedByDate = colleagueBookings
                     .GroupBy(b => b.Date, StringComparer.Ordinal)
                     .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+
+                foreach (var targetDate in colleagueDates)
+                {
+                    colleaguesByDate[targetDate] = colleaguesGroupedByDate.TryGetValue(targetDate, out var listForDate)
+                        ? listForDate
+                        : [];
+                }
+
+                // 3. Lightweight 4-column projection for tomorrowIso availability only if not already fetched above.
+                List<BookingDomainRules.BookingSlotProjection>? tomorrowSlots = null;
+                var tomorrowAlreadyFetched = colleagueDates.Contains(tomorrowIso, StringComparer.Ordinal);
+                if (desks.Count > 0 && !tomorrowAlreadyFetched)
+                {
+                    tomorrowSlots = await db.Bookings
+                        .AsNoTracking()
+                        .Where(b =>
+                            b.LocationId == loc &&
+                            b.Date == tomorrowIso &&
+                            b.Status != BookingStatus.Cancelled &&
+                            b.Status != BookingStatus.Rejected)
+                        .Select(b => new BookingDomainRules.BookingSlotProjection(
+                            b.DeskId,
+                            b.Slot,
+                            b.UserName,
+                            b.UserDepartment))
+                        .ToListAsync(cancellationToken);
+                }
 
                 var availabilityDates = new[] { selectedIso, todayIso, tomorrowIso }
                     .Distinct(StringComparer.Ordinal);
@@ -105,59 +175,51 @@ public static class WorkspaceEndpoints
                         continue;
                     }
 
-                    var dateBookings = bookingsByDate.TryGetValue(targetDate, out var listForDate)
-                        ? listForDate
-                        : [];
+                    IEnumerable<BookingDomainRules.BookingSlotProjection> dateSlots;
+                    if (string.Equals(targetDate, tomorrowIso, StringComparison.Ordinal) && !tomorrowAlreadyFetched)
+                    {
+                        dateSlots = tomorrowSlots ?? [];
+                    }
+                    else if (colleaguesGroupedByDate.TryGetValue(targetDate, out var bookingsForDate))
+                    {
+                        dateSlots = bookingsForDate.Select(b => new BookingDomainRules.BookingSlotProjection(
+                            b.DeskId,
+                            b.Slot,
+                            b.UserName,
+                            b.UserDepartment));
+                    }
+                    else
+                    {
+                        dateSlots = [];
+                    }
 
-                    var bookingsByDesk = dateBookings
-                        .GroupBy(b => b.DeskId, StringComparer.Ordinal)
-                        .ToDictionary(g => g.Key, g => (IEnumerable<Booking>)g, StringComparer.Ordinal);
+                    var slotsByDesk = dateSlots
+                        .GroupBy(s => s.DeskId, StringComparer.Ordinal)
+                        .ToDictionary(g => g.Key, g => (IEnumerable<BookingDomainRules.BookingSlotProjection>)g, StringComparer.Ordinal);
 
                     var deskAvailabilityMap = new Dictionary<string, SlotAvailability>(desks.Count, StringComparer.Ordinal);
                     foreach (var desk in desks)
                     {
-                        var deskBookings = bookingsByDesk.TryGetValue(desk.Id, out var deskList) ? deskList : [];
-                        deskAvailabilityMap[desk.Id] = BookingDomainRules.ComputeDeskAvailability(desk, deskBookings, caller);
+                        var deskSlots = slotsByDesk.TryGetValue(desk.Descriptor.Id, out var slotList) ? slotList : [];
+                        deskAvailabilityMap[desk.Descriptor.Id] = BookingDomainRules.ComputeDeskAvailability(
+                            desk.Descriptor,
+                            deskSlots,
+                            caller);
                     }
 
                     availabilityByDate[targetDate] = deskAvailabilityMap;
-                }
-
-                for (var d = today; d <= rangeEnd; d = d.AddDays(1))
-                {
-                    var iso = d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    occupancyByDate[iso] = ComputeOccupancyForDate(activeDesksCount, bookingsByDate, iso);
-                }
-
-                if (!occupancyByDate.ContainsKey(selectedIso))
-                {
-                    occupancyByDate[selectedIso] = ComputeOccupancyForDate(activeDesksCount, bookingsByDate, selectedIso);
-                }
-
-                var colleagueDates = new[] { todayIso, selectedIso }
-                    .Distinct(StringComparer.Ordinal);
-
-                foreach (var targetDate in colleagueDates)
-                {
-                    var activeColleagues = bookingsByDate.TryGetValue(targetDate, out var listForDate)
-                        ? listForDate.Where(b => BookingDomainRules.IsActiveBooking(b.Status)).ToList()
-                        : [];
-                    colleaguesByDate[targetDate] = activeColleagues;
                 }
             }
 
             if (!string.IsNullOrWhiteSpace(userId))
             {
                 var usr = userId.Trim();
-                var userBookings = await db.Bookings
-                    .AsNoTracking()
-                    .Where(b => b.UserId == usr)
-                    .ToListAsync(cancellationToken);
-
-                userStats = BookingDomainRules.ComputeUserStats(
-                    userBookings,
+                userStats = await BookingAnalyticsQueries.ComputeUserStatsAsync(
+                    db,
+                    usr,
                     todayIso,
-                    todayIso[..7]);
+                    todayIso[..7],
+                    cancellationToken: cancellationToken);
             }
 
             return Results.Ok(new WorkspaceAnalyticsResponse(
@@ -186,26 +248,12 @@ public static class WorkspaceEndpoints
         return app;
     }
 
-    private static LocationOccupancyResponse ComputeOccupancyForDate(
-        int activeDesksCount,
-        IReadOnlyDictionary<string, List<Booking>> bookingsByDate,
-        string isoDate)
+    private static LocationOccupancyResponse BuildOccupancyResponse(int activeDesksCount, int bookedDesks)
     {
         if (activeDesksCount == 0)
         {
             return new LocationOccupancyResponse(Total: 0, Booked: 0, Rate: 0);
         }
-
-        if (!bookingsByDate.TryGetValue(isoDate, out var listForDate) || listForDate.Count == 0)
-        {
-            return new LocationOccupancyResponse(Total: activeDesksCount, Booked: 0, Rate: 0);
-        }
-
-        var bookedDesks = listForDate
-            .Where(b => BookingDomainRules.IsActiveBooking(b.Status))
-            .Select(b => b.DeskId)
-            .Distinct(StringComparer.Ordinal)
-            .Count();
 
         var rate = (int)Math.Round((double)bookedDesks / activeDesksCount * 100);
         return new LocationOccupancyResponse(Total: activeDesksCount, Booked: bookedDesks, Rate: rate);

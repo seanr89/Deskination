@@ -555,23 +555,12 @@ public static class LocationsEndpoints
                 return Results.Ok(result);
             }
 
-            var activeBookingPairs = await db.Bookings
-                .AsNoTracking()
-                .Where(b =>
-                    b.LocationId == id &&
-                    string.Compare(b.Date, startStr) >= 0 &&
-                    string.Compare(b.Date, endStr) <= 0 &&
-                    b.Status != BookingStatus.Cancelled &&
-                    b.Status != BookingStatus.Rejected)
-                .Select(b => new { b.Date, b.DeskId })
-                .ToListAsync(cancellationToken);
-
-            var bookedCountByDate = activeBookingPairs
-                .GroupBy(x => x.Date, StringComparer.Ordinal)
-                .ToDictionary(
-                    g => g.Key,
-                    g => g.Select(x => x.DeskId).Distinct(StringComparer.Ordinal).Count(),
-                    StringComparer.Ordinal);
+            var bookedCountByDate = await BookingAnalyticsQueries.GetBookedDeskCountsByDateAsync(
+                db,
+                id,
+                startStr,
+                endStr,
+                cancellationToken: cancellationToken);
 
             for (var d = start; d <= end; d = d.AddDays(1))
             {
