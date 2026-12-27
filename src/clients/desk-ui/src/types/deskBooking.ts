@@ -145,3 +145,30 @@ export interface UserStats {
   preferredSlot: SlotType | 'balanced';
   daysInOfficeThisMonth: number;
 }
+
+export interface DailyOccupancyReportRow {
+  date: string;
+  locationId: string;
+  locationName: string;
+  city: string;
+  country: string;
+  totalDesks: number;
+  bookedDesksCount: number;
+  occupancyRate: number;
+  morningCount: number;
+  afternoonCount: number;
+  fullDayCount: number;
+  checkedInCount: number;
+  uniqueAttendeesCount: number;
+  attendeeNames: string;
+  attendeeDepartments: string;
+  cancellationsCount: number;
+}
+
+export interface DailyOccupancyReportResponse {
+  rows: DailyOccupancyReportRow[];
+  avgOccupancy: number;
+  totalBookings: number;
+  uniqueEmployees: number;
+  totalCancellations: number;
+}

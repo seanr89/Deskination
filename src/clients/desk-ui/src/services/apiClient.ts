@@ -3,6 +3,7 @@ import { normalizeServerSearchTerm } from '../utils/searchUtils';
 import type {
   Booking,
   BookingStatus,
+  DailyOccupancyReportResponse,
   Desk,
   DeskAllocationType,
   DeskPosition,
@@ -430,6 +431,20 @@ export function fetchLocationOccupancyRange(
   );
 }
 
+export function fetchDailyOccupancyReport(
+  params: {
+    startDate: string;
+    endDate: string;
+    locationId?: string;
+  },
+  options?: ApiCallOptions
+): Promise<DailyOccupancyReportResponse> {
+  return apiRequest<DailyOccupancyReportResponse>(
+    `/api/locations/occupancy/report${buildQueryString(params)}`,
+    options
+  );
+}
+
 export function fetchLocationColleagues(
   locationId: string,
   date: string,
@@ -584,6 +599,48 @@ export function fetchBookingsPage(params?: FetchBookingsParams, options?: ApiCal
     `/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
     options
   );
+}
+
+const MAX_EXPORT_BOOKING_PAGES = 100;
+const EXPORT_BOOKINGS_PAGE_SIZE = 500;
+
+export async function fetchAllMatchingBookings(
+  params?: Omit<FetchBookingsParams, 'limit' | 'offset' | 'cursor'>,
+  options?: ApiCallOptions
+): Promise<Booking[]> {
+  const results: Booking[] = [];
+  const seenIds = new Set<string>();
+  let cursor: string | undefined;
+
+  for (let page = 0; page < MAX_EXPORT_BOOKING_PAGES; page++) {
+    if (options?.signal?.aborted) {
+      break;
+    }
+
+    const response = await fetchBookingsPage(
+      {
+        ...params,
+        limit: EXPORT_BOOKINGS_PAGE_SIZE,
+        cursor,
+      },
+      options
+    );
+
+    for (const item of response.items) {
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        results.push(item);
+      }
+    }
+
+    if (!response.hasMore || !response.nextCursor) {
+      break;
+    }
+
+    cursor = response.nextCursor;
+  }
+
+  return results;
 }
 
 export function fetchBookingById(id: string): Promise<Booking> {

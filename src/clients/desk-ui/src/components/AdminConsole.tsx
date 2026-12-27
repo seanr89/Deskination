@@ -2,9 +2,21 @@ import React, { useEffect, useState, useMemo } from 'react';
 import {
   useWorkspaceActions,
   useWorkspaceDataContext,
-  useWorkspaceSelection,
 } from '../context/DeskBookingContext';
-import { Location, Desk, Booking, DeskType, Floor, DeskAllocationType } from '../types/deskBooking';
+import { Location, Desk, Booking, BookingStatus, DeskType, DeskAllocationType } from '../types/deskBooking';
+import {
+  indexFloorsByLocationAndId,
+  indexLocationsById,
+  makeLocationFloorKey,
+} from '../utils/bookingIndex';
+import { buildCsvContent, downloadCsvBlob } from '../utils/csvExport';
+import { fetchAllMatchingBookings } from '../services/apiClient';
+import { getCurrentIdToken } from '../services/authService';
+import {
+  ADMIN_TABLE_PAGE_SIZE,
+  useAdminBookingsQuery,
+  useAdminDesksQuery,
+} from '../hooks/useAdminQueries';
 import { SEARCH_DEBOUNCE_MS } from '../utils/searchUtils';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { 
@@ -46,10 +58,7 @@ export const AdminConsole: React.FC = () => {
     desks,
     bookings,
     bookingsTotalCount,
-    bookingsHasMore,
-    isLoadingMoreBookings,
   } = useWorkspaceDataContext();
-  const { selectedDate } = useWorkspaceSelection();
   const {
     ensureUsersLoaded,
     addLocation,
@@ -58,7 +67,6 @@ export const AdminConsole: React.FC = () => {
     addDesk,
     updateDesk,
     deleteDesk,
-    loadMoreBookings,
     cancelBooking,
     approveBookingRequest,
     rejectBookingRequest,
@@ -90,6 +98,26 @@ export const AdminConsole: React.FC = () => {
   const [deskFilterAllocation, setDeskFilterAllocation] = useState<'all' | 'unreserved' | 'designated' | 'requires_approval'>('all');
   const [deskSearchQuery, setDeskSearchQuery] = useState('');
   const debouncedDeskSearchQuery = useDebouncedValue(deskSearchQuery, SEARCH_DEBOUNCE_MS);
+
+  // Pagination & Server Refresh State
+  const [bookingsPage, setBookingsPage] = useState(1);
+  const [desksPage, setDesksPage] = useState(1);
+  const [approvalsPage, setApprovalsPage] = useState(1);
+  const [bookingsRefreshKey, setBookingsRefreshKey] = useState(0);
+  const [desksRefreshKey, setDesksRefreshKey] = useState(0);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
+
+  useEffect(() => {
+    setBookingsPage(1);
+  }, [bkgLocationFilter, bkgStatusFilter, bkgDateFilter, debouncedBkgSearchQuery]);
+
+  useEffect(() => {
+    setDesksPage(1);
+  }, [deskFilterLoc, deskFilterAllocation, debouncedDeskSearchQuery]);
+
+  useEffect(() => {
+    setApprovalsPage(1);
+  }, [approvalTabFilter]);
 
   // Desk Form State
   const [showAddDeskModal, setShowAddDeskModal] = useState(false);
@@ -127,18 +155,56 @@ export const AdminConsole: React.FC = () => {
     setTimeout(() => setToast(null), 3000);
   };
 
-  // Pending approvals list & count
-  const pendingApprovals = useMemo(() => {
-    return bookings.filter(b => b.status === 'pending_approval');
-  }, [bookings]);
+  // Pre-indexed maps & analytics rollups for O(1) table row lookups
+  const locationsById = useMemo(() => indexLocationsById(locations), [locations]);
+  const floorsByLocationAndId = useMemo(
+    () => indexFloorsByLocationAndId(locations),
+    [locations]
+  );
 
-  // Approval requests (all states: pending, confirmed with approvalReason, rejected)
-  const allApprovalRequests = useMemo(() => {
-    return bookings.filter(b => 
-      b.status === 'pending_approval' || 
-      b.status === 'rejected' || 
-      Boolean(b.approvalReason)
-    ).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const { desksCountByLocation, designatedDesksCount, approvalDesksCount } = useMemo(() => {
+    const counts = new Map<string, number>();
+    let designated = 0;
+    let approval = 0;
+    for (const d of desks) {
+      counts.set(d.locationId, (counts.get(d.locationId) ?? 0) + 1);
+      if (d.allocationType === 'designated') designated++;
+      if (d.allocationType === 'requires_approval' || d.requiresApproval) approval++;
+    }
+    return {
+      desksCountByLocation: counts,
+      designatedDesksCount: designated,
+      approvalDesksCount: approval,
+    };
+  }, [desks]);
+
+  const totalFloorsCount = useMemo(
+    () => locations.reduce((acc, l) => acc + l.floors.length, 0),
+    [locations]
+  );
+
+  // Local fallback booking counts & lists (used prior to server query completion / SSR)
+  const { pendingApprovals, allApprovalRequests, confirmedBookingsCount } = useMemo(() => {
+    const pending: Booking[] = [];
+    const requests: Booking[] = [];
+    let confirmed = 0;
+
+    for (const b of bookings) {
+      if (b.status === 'confirmed') confirmed++;
+      if (b.status === 'pending_approval') {
+        pending.push(b);
+        requests.push(b);
+      } else if (b.status === 'rejected' || Boolean(b.approvalReason)) {
+        requests.push(b);
+      }
+    }
+
+    requests.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return {
+      pendingApprovals: pending,
+      allApprovalRequests: requests,
+      confirmedBookingsCount: confirmed,
+    };
   }, [bookings]);
 
   const filteredApprovalRequests = useMemo(() => {
@@ -150,7 +216,13 @@ export const AdminConsole: React.FC = () => {
     });
   }, [allApprovalRequests, approvalTabFilter]);
 
-  // Filtered Master Bookings
+  // Filtered Master Bookings (local fallback before server query resolves)
+  const hasBookingFilters =
+    bkgLocationFilter !== 'all' ||
+    bkgStatusFilter !== 'all' ||
+    Boolean(bkgDateFilter) ||
+    Boolean(debouncedBkgSearchQuery.trim());
+
   const filteredBookings = useMemo(() => {
     return bookings.filter(b => {
       if (bkgLocationFilter !== 'all' && b.locationId !== bkgLocationFilter) return false;
@@ -167,7 +239,7 @@ export const AdminConsole: React.FC = () => {
     }).sort((a, b) => b.date.localeCompare(a.date));
   }, [bookings, bkgLocationFilter, bkgStatusFilter, bkgDateFilter, debouncedBkgSearchQuery]);
 
-  // Filtered Desks for Inventory
+  // Filtered Desks for Inventory (local fallback before server query resolves)
   const filteredDesks = useMemo(() => {
     return desks.filter(desk => {
       if (deskFilterLoc !== 'all' && desk.locationId !== deskFilterLoc) return false;
@@ -192,37 +264,150 @@ export const AdminConsole: React.FC = () => {
     });
   }, [desks, deskFilterLoc, deskFilterAllocation, debouncedDeskSearchQuery]);
 
-  // Export CSV
-  const handleExportCSV = () => {
-    const headers = ['Booking ID', 'Date', 'Slot', 'Desk Code', 'Desk Name', 'Location', 'Employee Name', 'Department', 'Email', 'Status', 'Created At'];
-    const rows = filteredBookings.map(b => [
-      b.id,
-      b.date,
-      b.slot,
-      b.deskCode,
-      `"${b.deskName.replace(/"/g, '""')}"`,
-      `"${b.locationName.replace(/"/g, '""')}"`,
-      `"${b.userName.replace(/"/g, '""')}"`,
-      `"${b.userDepartment.replace(/"/g, '""')}"`,
-      b.userEmail,
-      b.status,
-      b.createdAt
-    ]);
+  // Server-side paginated queries (no 90-day / 500-row client hydration truncation)
+  const bookingsQuery = useAdminBookingsQuery({
+    enabled: activeTab === 'bookings',
+    locationId: bkgLocationFilter,
+    status: bkgStatusFilter === 'all' ? undefined : (bkgStatusFilter as BookingStatus),
+    date: bkgDateFilter || undefined,
+    search: debouncedBkgSearchQuery,
+    page: bookingsPage,
+    pageSize: ADMIN_TABLE_PAGE_SIZE,
+    refreshKey: bookingsRefreshKey,
+  });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `deskination-master-bookings-${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast('success', 'Master booking report exported to CSV successfully.');
+  const desksQuery = useAdminDesksQuery({
+    enabled: activeTab === 'desks',
+    locationId: deskFilterLoc,
+    allocationType: deskFilterAllocation === 'all' ? undefined : deskFilterAllocation,
+    search: debouncedDeskSearchQuery,
+    page: desksPage,
+    pageSize: ADMIN_TABLE_PAGE_SIZE,
+    refreshKey: desksRefreshKey,
+  });
+
+  const serverApprovalStatus: BookingStatus | undefined =
+    approvalTabFilter === 'pending'
+      ? 'pending_approval'
+      : approvalTabFilter === 'rejected'
+      ? 'rejected'
+      : undefined;
+
+  const approvalsQuery = useAdminBookingsQuery({
+    enabled: activeTab === 'approvals' && serverApprovalStatus !== undefined,
+    status: serverApprovalStatus,
+    page: approvalsPage,
+    pageSize: ADMIN_TABLE_PAGE_SIZE,
+    refreshKey: bookingsRefreshKey,
+  });
+
+  const pendingCountQuery = useAdminBookingsQuery({
+    enabled: true,
+    status: 'pending_approval',
+    page: 1,
+    pageSize: 1,
+    refreshKey: bookingsRefreshKey,
+  });
+
+  const effectivePendingCount = pendingCountQuery.data?.totalCount ?? pendingApprovals.length;
+
+  // Bounded table rows & totals for Master Bookings
+  const displayedBookingsTotal = bookingsQuery.data
+    ? bookingsQuery.data.totalCount
+    : hasBookingFilters
+    ? filteredBookings.length
+    : Math.max(bookingsTotalCount, filteredBookings.length);
+  const bookingsTotalPages = Math.max(1, Math.ceil(displayedBookingsTotal / ADMIN_TABLE_PAGE_SIZE));
+  const safeBookingsPage = Math.min(bookingsPage, bookingsTotalPages);
+  const displayedBookings = useMemo(() => {
+    if (bookingsQuery.data) return bookingsQuery.data.items;
+    const start = (safeBookingsPage - 1) * ADMIN_TABLE_PAGE_SIZE;
+    return filteredBookings.slice(start, start + ADMIN_TABLE_PAGE_SIZE);
+  }, [bookingsQuery.data, filteredBookings, safeBookingsPage]);
+
+  // Bounded table rows & totals for Desk Inventory
+  const displayedDesksTotal = desksQuery.data ? desksQuery.data.totalCount : filteredDesks.length;
+  const desksTotalPages = Math.max(1, Math.ceil(displayedDesksTotal / ADMIN_TABLE_PAGE_SIZE));
+  const safeDesksPage = Math.min(desksPage, desksTotalPages);
+  const displayedDesks = useMemo(() => {
+    if (desksQuery.data) return desksQuery.data.items;
+    const start = (safeDesksPage - 1) * ADMIN_TABLE_PAGE_SIZE;
+    return filteredDesks.slice(start, start + ADMIN_TABLE_PAGE_SIZE);
+  }, [desksQuery.data, filteredDesks, safeDesksPage]);
+
+  // Bounded rows & totals for Approvals tab
+  const useServerApprovals = serverApprovalStatus !== undefined && approvalsQuery.data !== null;
+  const displayedApprovalsTotal = useServerApprovals
+    ? approvalsQuery.data!.totalCount
+    : filteredApprovalRequests.length;
+  const approvalsTotalPages = Math.max(1, Math.ceil(displayedApprovalsTotal / ADMIN_TABLE_PAGE_SIZE));
+  const safeApprovalsPage = Math.min(approvalsPage, approvalsTotalPages);
+  const displayedApprovals = useMemo(() => {
+    if (useServerApprovals) return approvalsQuery.data!.items;
+    const start = (safeApprovalsPage - 1) * ADMIN_TABLE_PAGE_SIZE;
+    return filteredApprovalRequests.slice(start, start + ADMIN_TABLE_PAGE_SIZE);
+  }, [useServerApprovals, approvalsQuery.data, filteredApprovalRequests, safeApprovalsPage]);
+
+  // Export CSV via full server cursor drain + Blob download (no data: URI cap)
+  const handleExportCSV = async () => {
+    setIsExportingCsv(true);
+    try {
+      const token = await getCurrentIdToken();
+      const rowsSource = token
+        ? await fetchAllMatchingBookings({
+            locationId: bkgLocationFilter !== 'all' ? bkgLocationFilter : undefined,
+            status: bkgStatusFilter !== 'all' ? (bkgStatusFilter as BookingStatus) : undefined,
+            date: bkgDateFilter || undefined,
+            search: debouncedBkgSearchQuery.trim() || undefined,
+          })
+        : filteredBookings;
+
+      const headers = [
+        'Booking ID',
+        'Date',
+        'Slot',
+        'Desk Code',
+        'Desk Name',
+        'Location',
+        'Employee Name',
+        'Department',
+        'Email',
+        'Status',
+        'Created At',
+      ];
+      const rows = rowsSource.map(b => [
+        b.id,
+        b.date,
+        b.slot,
+        b.deskCode,
+        b.deskName,
+        b.locationName,
+        b.userName,
+        b.userDepartment,
+        b.userEmail,
+        b.status,
+        b.createdAt,
+      ]);
+
+      downloadCsvBlob(
+        `deskination-master-bookings-${Date.now()}.csv`,
+        buildCsvContent(headers, rows)
+      );
+      showToast('success', `Master booking report exported (${rowsSource.length} rows).`);
+    } catch (err) {
+      showToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to export master bookings CSV.'
+      );
+    } finally {
+      setIsExportingCsv(false);
+    }
   };
 
   // Quick Approve Booking
   const handleApprove = (booking: Booking) => {
     approveBookingRequest(booking.id, `Approved by ${currentUser.name}`);
+    setBookingsRefreshKey(k => k + 1);
     showToast('success', `Approved reservation request for ${booking.userName} (${booking.deskCode} on ${booking.date})`);
   };
 
@@ -237,6 +422,7 @@ export const AdminConsole: React.FC = () => {
     e.preventDefault();
     if (!rejectingBooking) return;
     rejectBookingRequest(rejectingBooking.id, rejectionReason.trim() || 'Declined by office manager');
+    setBookingsRefreshKey(k => k + 1);
     showToast('success', `Reservation request for ${rejectingBooking.userName} was declined.`);
     setRejectingBooking(null);
     setRejectionReason('');
@@ -299,6 +485,7 @@ export const AdminConsole: React.FC = () => {
       showToast('success', `Desk ${deskFormCode} added to inventory.`);
     }
 
+    setDesksRefreshKey(k => k + 1);
     setShowAddDeskModal(false);
     setEditingDesk(null);
   };
@@ -422,7 +609,7 @@ export const AdminConsole: React.FC = () => {
             activeTab === 'bookings' ? 'bg-white text-slate-900 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          Master Bookings ({filteredBookings.length})
+          Master Bookings ({displayedBookingsTotal})
         </button>
 
         {/* Dedicated Approvals & Requests Tab */}
@@ -436,9 +623,9 @@ export const AdminConsole: React.FC = () => {
         >
           <Hourglass className="w-3.5 h-3.5 text-amber-600" />
           <span>Requests &amp; Approvals</span>
-          {pendingApprovals.length > 0 && (
+          {effectivePendingCount > 0 && (
             <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500 text-white animate-pulse">
-              {pendingApprovals.length}
+              {effectivePendingCount}
             </span>
           )}
         </button>
@@ -555,18 +742,30 @@ export const AdminConsole: React.FC = () => {
               </button>
 
               <button
-                onClick={handleExportCSV}
-                className="px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors shrink-0"
+                onClick={() => void handleExportCSV()}
+                disabled={isExportingCsv}
+                className="px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors shrink-0"
                 title="Export raw booking ledger to CSV"
               >
                 <Download className="w-3.5 h-3.5 text-slate-600" />
-                <span>Raw Bookings CSV</span>
+                <span>{isExportingCsv ? 'Exporting…' : 'Raw Bookings CSV'}</span>
               </button>
             </div>
           </div>
 
+          {bookingsQuery.error && (
+            <div className="p-2.5 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-800">
+              {bookingsQuery.error}
+            </div>
+          )}
+
           {/* Bookings Table */}
-          <div className="overflow-x-auto">
+          <div
+            className="overflow-x-auto"
+            tabIndex={0}
+            role="region"
+            aria-label="Master bookings ledger"
+          >
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500 font-medium bg-slate-50/60">
@@ -581,14 +780,20 @@ export const AdminConsole: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredBookings.length === 0 ? (
+                {bookingsQuery.isLoading && !bookingsQuery.data ? (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-slate-400">
+                      Loading bookings…
+                    </td>
+                  </tr>
+                ) : displayedBookings.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-8 text-center text-slate-400">
                       No bookings found for the selected criteria.
                     </td>
                   </tr>
                 ) : (
-                  filteredBookings.map(b => (
+                  displayedBookings.map(b => (
                     <tr key={b.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-2.5 px-3 font-mono font-medium text-slate-900">
                         {b.date}
@@ -653,6 +858,7 @@ export const AdminConsole: React.FC = () => {
                               const reason = prompt('Reason for manager cancellation (e.g., facilities maintenance or desk reallocation):');
                               if (reason !== null) {
                                 cancelBooking(b.id, reason || 'Cancelled by office manager');
+                                setBookingsRefreshKey(k => k + 1);
                                 showToast('success', `Booking for ${b.userName} on ${b.deskCode} cancelled.`);
                               }
                             }}
@@ -671,22 +877,40 @@ export const AdminConsole: React.FC = () => {
             </table>
           </div>
 
-          {(bookingsHasMore || bookingsTotalCount > bookings.length) && (
+          {displayedBookingsTotal > 0 && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs text-slate-600">
               <span>
-                Showing <span className="font-semibold text-slate-900">{bookings.length}</span> of{' '}
-                <span className="font-semibold text-slate-900">{bookingsTotalCount}</span> bookings (last 90 days)
+                Showing{' '}
+                <span className="font-semibold text-slate-900">
+                  {(safeBookingsPage - 1) * ADMIN_TABLE_PAGE_SIZE + 1}–
+                  {Math.min(
+                    (safeBookingsPage - 1) * ADMIN_TABLE_PAGE_SIZE + displayedBookings.length,
+                    displayedBookingsTotal
+                  )}
+                </span>{' '}
+                of <span className="font-semibold text-slate-900">{displayedBookingsTotal}</span> bookings
               </span>
-              {bookingsHasMore && (
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => void loadMoreBookings()}
-                  disabled={isLoadingMoreBookings}
-                  className="px-3.5 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 disabled:opacity-60 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0"
+                  onClick={() => setBookingsPage(p => Math.max(1, p - 1))}
+                  disabled={safeBookingsPage <= 1 || bookingsQuery.isLoading}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
                 >
-                  {isLoadingMoreBookings ? 'Loading...' : 'Load more bookings'}
+                  Previous
                 </button>
-              )}
+                <span className="font-mono text-[11px] text-slate-600 px-1">
+                  Page {safeBookingsPage} of {bookingsTotalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setBookingsPage(p => Math.min(bookingsTotalPages, p + 1))}
+                  disabled={safeBookingsPage >= bookingsTotalPages || bookingsQuery.isLoading}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
+                >
+                  Next
+                </button>
+              </div>
             </div>
           )}
 
@@ -719,7 +943,7 @@ export const AdminConsole: React.FC = () => {
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Pending Review ({pendingApprovals.length})
+                Pending Review ({effectivePendingCount})
               </button>
               <button
                 onClick={() => setApprovalTabFilter('approved')}
@@ -756,7 +980,7 @@ export const AdminConsole: React.FC = () => {
 
           {/* List of Requests */}
           <div className="space-y-3 pt-2">
-            {filteredApprovalRequests.length === 0 ? (
+            {displayedApprovals.length === 0 ? (
               <div className="py-12 text-center bg-slate-50 rounded-lg border border-slate-200">
                 <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
                 <h4 className="text-sm font-semibold text-slate-900 mt-2">All requests cleared!</h4>
@@ -765,7 +989,7 @@ export const AdminConsole: React.FC = () => {
                 </p>
               </div>
             ) : (
-              filteredApprovalRequests.map(req => {
+              displayedApprovals.map(req => {
                 const isPending = req.status === 'pending_approval';
                 const isApproved = req.status === 'confirmed' || req.status === 'checked_in';
                 const isRejected = req.status === 'rejected';
@@ -876,6 +1100,43 @@ export const AdminConsole: React.FC = () => {
               })
             )}
           </div>
+
+          {displayedApprovalsTotal > ADMIN_TABLE_PAGE_SIZE && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs text-slate-600">
+              <span>
+                Showing{' '}
+                <span className="font-semibold text-slate-900">
+                  {(safeApprovalsPage - 1) * ADMIN_TABLE_PAGE_SIZE + 1}–
+                  {Math.min(
+                    (safeApprovalsPage - 1) * ADMIN_TABLE_PAGE_SIZE + displayedApprovals.length,
+                    displayedApprovalsTotal
+                  )}
+                </span>{' '}
+                of <span className="font-semibold text-slate-900">{displayedApprovalsTotal}</span> requests
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setApprovalsPage(p => Math.max(1, p - 1))}
+                  disabled={safeApprovalsPage <= 1 || approvalsQuery.isLoading}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
+                >
+                  Previous
+                </button>
+                <span className="font-mono text-[11px] text-slate-600 px-1">
+                  Page {safeApprovalsPage} of {approvalsTotalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setApprovalsPage(p => Math.min(approvalsTotalPages, p + 1))}
+                  disabled={safeApprovalsPage >= approvalsTotalPages || approvalsQuery.isLoading}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -929,7 +1190,18 @@ export const AdminConsole: React.FC = () => {
             />
           </div>
 
-          <div className="overflow-x-auto">
+          {desksQuery.error && (
+            <div className="p-2.5 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-800">
+              {desksQuery.error}
+            </div>
+          )}
+
+          <div
+            className="overflow-x-auto"
+            tabIndex={0}
+            role="region"
+            aria-label="Desk inventory"
+          >
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500 font-medium bg-slate-50/60">
@@ -944,9 +1216,11 @@ export const AdminConsole: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredDesks.map(desk => {
-                  const loc = locations.find(l => l.id === desk.locationId);
-                  const fl = loc?.floors.find(f => f.id === desk.floorId);
+                {displayedDesks.map(desk => {
+                  const loc = locationsById.get(desk.locationId);
+                  const fl = floorsByLocationAndId.get(
+                    makeLocationFloorKey(desk.locationId, desk.floorId)
+                  );
                   const isDesignated = desk.allocationType === 'designated';
                   const requiresApproval = desk.allocationType === 'requires_approval' || desk.requiresApproval;
 
@@ -1004,6 +1278,7 @@ export const AdminConsole: React.FC = () => {
                           onClick={() => {
                             if (confirm(`Delete desk ${desk.code}?`)) {
                               deleteDesk(desk.id);
+                              setDesksRefreshKey(k => k + 1);
                               showToast('success', `Desk ${desk.code} deleted.`);
                             }
                           }}
@@ -1018,6 +1293,43 @@ export const AdminConsole: React.FC = () => {
               </tbody>
             </table>
           </div>
+
+          {displayedDesksTotal > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs text-slate-600">
+              <span>
+                Showing{' '}
+                <span className="font-semibold text-slate-900">
+                  {(safeDesksPage - 1) * ADMIN_TABLE_PAGE_SIZE + 1}–
+                  {Math.min(
+                    (safeDesksPage - 1) * ADMIN_TABLE_PAGE_SIZE + displayedDesks.length,
+                    displayedDesksTotal
+                  )}
+                </span>{' '}
+                of <span className="font-semibold text-slate-900">{displayedDesksTotal}</span> desks
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setDesksPage(p => Math.max(1, p - 1))}
+                  disabled={safeDesksPage <= 1 || desksQuery.isLoading}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
+                >
+                  Previous
+                </button>
+                <span className="font-mono text-[11px] text-slate-600 px-1">
+                  Page {safeDesksPage} of {desksTotalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDesksPage(p => Math.min(desksTotalPages, p + 1))}
+                  disabled={safeDesksPage >= desksTotalPages || desksQuery.isLoading}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1040,7 +1352,7 @@ export const AdminConsole: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {locations.map(loc => {
-              const locDesks = desks.filter(d => d.locationId === loc.id);
+              const locDeskCount = desksCountByLocation.get(loc.id) ?? 0;
 
               return (
                 <div key={loc.id} className="border border-slate-200 rounded-xl p-5 bg-white space-y-3">
@@ -1050,7 +1362,7 @@ export const AdminConsole: React.FC = () => {
                       <p className="text-xs text-slate-500">{loc.city}, {loc.country}</p>
                     </div>
                     <span className="font-mono text-xs font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
-                      {locDesks.length} Desks
+                      {locDeskCount} Desks
                     </span>
                   </div>
 
@@ -1158,7 +1470,7 @@ export const AdminConsole: React.FC = () => {
                 {desks.length}
               </div>
               <div className="mt-1 text-xs text-slate-500">
-                {desks.filter(d => d.allocationType === 'designated').length} designated · {desks.filter(d => d.allocationType === 'requires_approval' || d.requiresApproval).length} approval required
+                {designatedDesksCount} designated · {approvalDesksCount} approval required
               </div>
             </div>
 
@@ -1168,7 +1480,7 @@ export const AdminConsole: React.FC = () => {
                 {bookingsTotalCount > bookings.length ? `${bookings.length} / ${bookingsTotalCount}` : bookings.length}
               </div>
               <div className="mt-1 text-xs text-slate-500">
-                {bookings.filter(b => b.status === 'confirmed').length} active · {bookings.filter(b => b.status === 'pending_approval').length} pending approval
+                {confirmedBookingsCount} active · {effectivePendingCount} pending approval
               </div>
             </div>
 
@@ -1178,7 +1490,7 @@ export const AdminConsole: React.FC = () => {
                 {locations.length}
               </div>
               <div className="mt-1 text-xs text-slate-500">
-                {locations.reduce((acc, l) => acc + l.floors.length, 0)} floors across 3 countries
+                {totalFloorsCount} floors across 3 countries
               </div>
             </div>
           </div>

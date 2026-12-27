@@ -105,6 +105,10 @@ public static class DesksEndpoints
                 {
                     query = query.Where(d => d.AllocationType == null || d.AllocationType == DeskAllocationType.Unreserved);
                 }
+                else if (targetAllocation == DeskAllocationType.RequiresApproval)
+                {
+                    query = query.Where(d => d.AllocationType == DeskAllocationType.RequiresApproval || d.RequiresApproval == true);
+                }
                 else
                 {
                     query = query.Where(d => d.AllocationType == targetAllocation);

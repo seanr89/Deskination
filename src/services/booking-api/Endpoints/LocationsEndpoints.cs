@@ -30,6 +30,223 @@ public static class LocationsEndpoints
         .WithName("GetLocations")
         .WithSummary("Returns all Location hubs including nested floors, zones, and architectural floor elements.");
 
+        group.MapGet("/occupancy/report", async (
+            string startDate,
+            string endDate,
+            DeskinationDbContext db,
+            CancellationToken cancellationToken,
+            string? locationId = null) =>
+        {
+            if (!DateOnly.TryParseExact(startDate?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start) ||
+                !DateOnly.TryParseExact(endDate?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end))
+            {
+                return Results.BadRequest(new { message = "startDate and endDate must be valid YYYY-MM-DD dates." });
+            }
+
+            if (end < start)
+            {
+                return Results.BadRequest(new { message = "endDate must be on or after startDate." });
+            }
+
+            var daySpan = end.DayNumber - start.DayNumber + 1;
+            if (daySpan > 120)
+            {
+                return Results.BadRequest(new { message = "Date range cannot exceed 120 days." });
+            }
+
+            var startStr = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var endStr = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+            var trimmedLocationId = locationId?.Trim();
+            var filterByLocation =
+                !string.IsNullOrEmpty(trimmedLocationId) &&
+                !string.Equals(trimmedLocationId, "all", StringComparison.OrdinalIgnoreCase);
+
+            var locationQuery = db.Locations.AsNoTracking();
+            if (filterByLocation)
+            {
+                locationQuery = locationQuery.Where(l => l.Id == trimmedLocationId);
+            }
+
+            var targetLocations = await locationQuery
+                .OrderBy(l => l.Id)
+                .Select(l => new { l.Id, l.Name, l.City, l.Country })
+                .ToListAsync(cancellationToken);
+
+            var desksQuery = db.Desks
+                .AsNoTracking()
+                .Where(d => d.Status == DeskStatus.Active);
+            if (filterByLocation)
+            {
+                desksQuery = desksQuery.Where(d => d.LocationId == trimmedLocationId);
+            }
+
+            var activeDeskCounts = await desksQuery
+                .GroupBy(d => d.LocationId)
+                .Select(g => new { LocationId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.LocationId, x => x.Count, StringComparer.Ordinal, cancellationToken);
+
+            var bookingsQuery = db.Bookings
+                .AsNoTracking()
+                .Where(b =>
+                    string.Compare(b.Date, startStr) >= 0 &&
+                    string.Compare(b.Date, endStr) <= 0);
+            if (filterByLocation)
+            {
+                bookingsQuery = bookingsQuery.Where(b => b.LocationId == trimmedLocationId);
+            }
+
+            var rangeBookings = await bookingsQuery
+                .Select(b => new
+                {
+                    b.Date,
+                    b.LocationId,
+                    b.DeskId,
+                    b.Slot,
+                    b.Status,
+                    b.UserId,
+                    b.UserName,
+                    b.UserDepartment
+                })
+                .ToListAsync(cancellationToken);
+
+            var bucketMap = new Dictionary<(string Date, string LocationId), (
+                HashSet<string> DeskIds,
+                HashSet<string> AttendeeNames,
+                HashSet<string> AttendeeDepartments,
+                List<string> OrderedNames,
+                List<string> OrderedDepartments,
+                int MorningCount,
+                int AfternoonCount,
+                int FullDayCount,
+                int CheckedInCount,
+                int CancellationsCount)>();
+            var uniqueEmployeeIds = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var booking in rangeBookings)
+            {
+                var key = (booking.Date, booking.LocationId);
+                if (!bucketMap.TryGetValue(key, out var bucket))
+                {
+                    bucket = (
+                        new HashSet<string>(StringComparer.Ordinal),
+                        new HashSet<string>(StringComparer.Ordinal),
+                        new HashSet<string>(StringComparer.Ordinal),
+                        new List<string>(),
+                        new List<string>(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        0);
+                }
+
+                if (booking.Status == BookingStatus.Cancelled)
+                {
+                    bucket.CancellationsCount++;
+                }
+                else if (booking.Status != BookingStatus.Rejected)
+                {
+                    bucket.DeskIds.Add(booking.DeskId);
+                    uniqueEmployeeIds.Add(booking.UserId);
+
+                    if (bucket.AttendeeNames.Add(booking.UserName))
+                    {
+                        bucket.OrderedNames.Add(booking.UserName);
+                    }
+
+                    if (bucket.AttendeeDepartments.Add(booking.UserDepartment))
+                    {
+                        bucket.OrderedDepartments.Add(booking.UserDepartment);
+                    }
+
+                    if (booking.Slot == SlotType.Morning) bucket.MorningCount++;
+                    else if (booking.Slot == SlotType.Afternoon) bucket.AfternoonCount++;
+                    else if (booking.Slot == SlotType.FullDay) bucket.FullDayCount++;
+
+                    if (booking.Status == BookingStatus.CheckedIn) bucket.CheckedInCount++;
+                }
+
+                bucketMap[key] = bucket;
+            }
+
+            var rows = new List<DailyOccupancyReportRow>(daySpan * targetLocations.Count);
+            var totalRateSum = 0;
+            var totalBookings = 0;
+            var totalCancellations = 0;
+
+            for (var d = start; d <= end; d = d.AddDays(1))
+            {
+                var iso = d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                foreach (var loc in targetLocations)
+                {
+                    var totalDesks = activeDeskCounts.GetValueOrDefault(loc.Id, 0);
+                    if (bucketMap.TryGetValue((iso, loc.Id), out var bucket))
+                    {
+                        var bookedDesksCount = bucket.DeskIds.Count;
+                        var occupancyRate = totalDesks > 0
+                            ? (int)Math.Round((double)bookedDesksCount / totalDesks * 100)
+                            : 0;
+
+                        totalRateSum += occupancyRate;
+                        totalBookings += bucket.MorningCount + bucket.AfternoonCount + bucket.FullDayCount;
+                        totalCancellations += bucket.CancellationsCount;
+
+                        rows.Add(new DailyOccupancyReportRow(
+                            Date: iso,
+                            LocationId: loc.Id,
+                            LocationName: loc.Name,
+                            City: loc.City,
+                            Country: loc.Country,
+                            TotalDesks: totalDesks,
+                            BookedDesksCount: bookedDesksCount,
+                            OccupancyRate: occupancyRate,
+                            MorningCount: bucket.MorningCount,
+                            AfternoonCount: bucket.AfternoonCount,
+                            FullDayCount: bucket.FullDayCount,
+                            CheckedInCount: bucket.CheckedInCount,
+                            UniqueAttendeesCount: bucket.OrderedNames.Count,
+                            AttendeeNames: string.Join("; ", bucket.OrderedNames),
+                            AttendeeDepartments: string.Join("; ", bucket.OrderedDepartments),
+                            CancellationsCount: bucket.CancellationsCount));
+                    }
+                    else
+                    {
+                        rows.Add(new DailyOccupancyReportRow(
+                            Date: iso,
+                            LocationId: loc.Id,
+                            LocationName: loc.Name,
+                            City: loc.City,
+                            Country: loc.Country,
+                            TotalDesks: totalDesks,
+                            BookedDesksCount: 0,
+                            OccupancyRate: 0,
+                            MorningCount: 0,
+                            AfternoonCount: 0,
+                            FullDayCount: 0,
+                            CheckedInCount: 0,
+                            UniqueAttendeesCount: 0,
+                            AttendeeNames: string.Empty,
+                            AttendeeDepartments: string.Empty,
+                            CancellationsCount: 0));
+                    }
+                }
+            }
+
+            var avgOccupancy = rows.Count > 0 ? (int)Math.Round((double)totalRateSum / rows.Count) : 0;
+
+            return Results.Ok(new DailyOccupancyReportResponse(
+                Rows: rows,
+                AvgOccupancy: avgOccupancy,
+                TotalBookings: totalBookings,
+                UniqueEmployees: uniqueEmployeeIds.Count,
+                TotalCancellations: totalCancellations));
+        })
+        .RequireAuthorization(AuthPolicies.AdminOnly)
+        .RequireRateLimiting(RateLimitPolicies.SearchQueries)
+        .WithName("GetDailyOccupancyReport")
+        .WithSummary("Returns authoritative daily occupancy report rows and aggregates across a YYYY-MM-DD range.");
+
         group.MapGet("/{id}", async (
             string id,
             HttpRequest request,

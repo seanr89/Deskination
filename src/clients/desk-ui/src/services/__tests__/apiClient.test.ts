@@ -20,6 +20,7 @@ import {
   updateFloorElementsApi,
   fetchLocationOccupancy,
   fetchLocationOccupancyRange,
+  fetchDailyOccupancyReport,
   fetchLocationColleagues,
   fetchDesks,
   fetchDesksPage,
@@ -34,6 +35,7 @@ import {
   deleteDeskApi,
   fetchBookings,
   fetchBookingsPage,
+  fetchAllMatchingBookings,
   fetchBookingById,
   createBookingApi,
   updateBookingApi,
@@ -481,6 +483,65 @@ describe('apiClient', () => {
         ),
         expect.any(Object)
       );
+    });
+
+    it('fetchDailyOccupancyReport calls GET /api/locations/occupancy/report with query parameters', async () => {
+      await fetchDailyOccupancyReport({
+        startDate: '2026-01-01',
+        endDate: '2026-02-28',
+        locationId: 'loc-london',
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /\/api\/locations\/occupancy\/report\?startDate=2026-01-01&endDate=2026-02-28&locationId=loc-london$/
+        ),
+        expect.any(Object)
+      );
+    });
+
+    it('fetchAllMatchingBookings drains cursor pages and deduplicates by id', async () => {
+      fetchMock
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers({
+            'X-Total-Count': '3',
+            'X-Has-More': 'true',
+            'X-Next-Cursor': 'cursor-2',
+          }),
+          json: async () => [{ id: 'b-1' }, { id: 'b-2' }],
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers({
+            'X-Total-Count': '3',
+            'X-Has-More': 'false',
+          }),
+          json: async () => [{ id: 'b-2' }, { id: 'b-3' }],
+        });
+
+      const all = await fetchAllMatchingBookings({ locationId: 'loc-london' });
+      expect(all.map(b => b.id)).toEqual(['b-1', 'b-2', 'b-3']);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        1,
+        expect.stringMatching(/\/api\/bookings\?locationId=loc-london&limit=500$/),
+        expect.any(Object)
+      );
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        expect.stringMatching(/\/api\/bookings\?locationId=loc-london&limit=500&cursor=cursor-2$/),
+        expect.any(Object)
+      );
+    });
+
+    it('fetchAllMatchingBookings stops cleanly when signal is already aborted', async () => {
+      const controller = new AbortController();
+      controller.abort();
+      const all = await fetchAllMatchingBookings({}, { signal: controller.signal });
+      expect(all).toEqual([]);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('fetchLocationColleagues calls GET /api/locations/:id/colleagues with date query', async () => {

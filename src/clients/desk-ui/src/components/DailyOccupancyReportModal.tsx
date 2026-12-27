@@ -1,19 +1,23 @@
 import React, { useState, useMemo } from 'react';
-import { Location, Desk, Booking } from '../types/deskBooking';
+import {
+  Location,
+  Desk,
+  Booking,
+  DailyOccupancyReportRow,
+} from '../types/deskBooking';
 import { getTodayIsoDate, formatIsoDate } from '../utils/dateUtils';
-import { 
-  X, 
-  Download, 
-  Calendar, 
-  Building2, 
-  Users, 
-  CheckCircle2, 
-  TrendingUp, 
-  FileSpreadsheet, 
-  Check, 
+import { isActiveBookingStatus, makeDateLocationKey } from '../utils/bookingIndex';
+import { buildCsvContent, downloadCsvBlob } from '../utils/csvExport';
+import { fetchAllMatchingBookings } from '../services/apiClient';
+import { getCurrentIdToken } from '../services/authService';
+import { useDailyOccupancyReport } from '../hooks/useAdminQueries';
+import {
+  X,
+  Download,
+  CheckCircle2,
+  TrendingUp,
+  FileSpreadsheet,
   AlertCircle,
-  Clock,
-  Filter
 } from 'lucide-react';
 
 interface DailyOccupancyReportModalProps {
@@ -47,10 +51,9 @@ export const DailyOccupancyReportModal: React.FC<DailyOccupancyReportModalProps>
   const [reportFormat, setReportFormat] = useState<'daily_summary' | 'detailed_attendance'>('daily_summary');
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [successToast, setSuccessToast] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
-  if (!isOpen) return null;
-
-  // Generate continuous list of dates between start and end
+  // Generate continuous list of dates between start and end (hooks must run unconditionally)
   const dateRange = useMemo(() => {
     if (!startDate || !endDate || startDate > endDate) return [];
     const dates: string[] = [];
@@ -73,100 +76,177 @@ export const DailyOccupancyReportModal: React.FC<DailyOccupancyReportModalProps>
     return locations.filter(l => l.id === selectedLocationId);
   }, [selectedLocationId, locations]);
 
-  // Calculate daily rows for the summary
-  const dailySummaryData = useMemo(() => {
-    const rows: {
-      date: string;
-      locationId: string;
-      locationName: string;
-      city: string;
-      country: string;
-      totalDesks: number;
-      bookedDesksCount: number;
-      occupancyRate: number;
+  // Pre-index active desk counts per location for O(1) card and summary lookups
+  const { activeDeskCountByLocation, totalActiveDesks } = useMemo(() => {
+    const counts = new Map<string, number>();
+    let total = 0;
+    for (const desk of desks) {
+      if (desk.status !== 'active') continue;
+      counts.set(desk.locationId, (counts.get(desk.locationId) ?? 0) + 1);
+      total++;
+    }
+    return { activeDeskCountByLocation: counts, totalActiveDesks: total };
+  }, [desks]);
+
+  // Authoritative server-side report query (not limited by 90-day / 500-row client hydration cap)
+  const serverReportQuery = useDailyOccupancyReport({
+    enabled: isOpen && dateRange.length > 0,
+    locationId: selectedLocationId === 'all' ? undefined : selectedLocationId,
+    startDate,
+    endDate,
+  });
+
+  // O(D + B) local fallback while server query is loading or unavailable (e.g., SSR/unauthenticated preview)
+  const localReportFallback = useMemo(() => {
+    interface Bucket {
+      deskIds: Set<string>;
+      names: Set<string>;
+      departments: Set<string>;
       morningCount: number;
       afternoonCount: number;
       fullDayCount: number;
       checkedInCount: number;
-      uniqueAttendeesCount: number;
-      attendeeNames: string;
-      attendeeDepartments: string;
       cancellationsCount: number;
-    }[] = [];
+    }
 
-    for (const date of dateRange) {
-      for (const loc of targetLocations) {
-        const activeDesksInLoc = desks.filter(d => d.locationId === loc.id && d.status === 'active');
-        const totalDesks = activeDesksInLoc.length;
+    const buckets = new Map<string, Bucket>();
+    const uniqueEmployeeIds = new Set<string>();
 
-        // Active bookings for this date and location
-        const activeBookings = bookings.filter(
-          b => b.locationId === loc.id && b.date === date && b.status !== 'cancelled'
-        );
+    for (const b of bookings) {
+      if (b.date < startDate || b.date > endDate) continue;
+      if (selectedLocationId !== 'all' && b.locationId !== selectedLocationId) continue;
 
-        // Cancelled bookings
-        const cancelledBookings = bookings.filter(
-          b => b.locationId === loc.id && b.date === date && b.status === 'cancelled'
-        );
+      const key = makeDateLocationKey(b.date, b.locationId);
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = {
+          deskIds: new Set<string>(),
+          names: new Set<string>(),
+          departments: new Set<string>(),
+          morningCount: 0,
+          afternoonCount: 0,
+          fullDayCount: 0,
+          checkedInCount: 0,
+          cancellationsCount: 0,
+        };
+        buckets.set(key, bucket);
+      }
 
-        const uniqueBookedDeskIds = new Set(activeBookings.map(b => b.deskId));
-        const bookedDesksCount = uniqueBookedDeskIds.size;
-        const occupancyRate = totalDesks > 0 ? Math.round((bookedDesksCount / totalDesks) * 100) : 0;
-
-        const morningCount = activeBookings.filter(b => b.slot === 'morning').length;
-        const afternoonCount = activeBookings.filter(b => b.slot === 'afternoon').length;
-        const fullDayCount = activeBookings.filter(b => b.slot === 'full_day').length;
-        const checkedInCount = activeBookings.filter(b => b.status === 'checked_in').length;
-
-        const uniqueAttendees = Array.from(new Set(activeBookings.map(b => b.userName)));
-        const uniqueDepartments = Array.from(new Set(activeBookings.map(b => b.userDepartment)));
-
-        rows.push({
-          date,
-          locationId: loc.id,
-          locationName: loc.name,
-          city: loc.city,
-          country: loc.country,
-          totalDesks,
-          bookedDesksCount,
-          occupancyRate,
-          morningCount,
-          afternoonCount,
-          fullDayCount,
-          checkedInCount,
-          uniqueAttendeesCount: uniqueAttendees.length,
-          attendeeNames: uniqueAttendees.join('; '),
-          attendeeDepartments: uniqueDepartments.join('; '),
-          cancellationsCount: cancelledBookings.length
-        });
+      if (b.status === 'cancelled') {
+        bucket.cancellationsCount++;
+      } else if (isActiveBookingStatus(b.status)) {
+        bucket.deskIds.add(b.deskId);
+        uniqueEmployeeIds.add(b.userId);
+        bucket.names.add(b.userName);
+        bucket.departments.add(b.userDepartment);
+        if (b.slot === 'morning') bucket.morningCount++;
+        else if (b.slot === 'afternoon') bucket.afternoonCount++;
+        else if (b.slot === 'full_day') bucket.fullDayCount++;
+        if (b.status === 'checked_in') bucket.checkedInCount++;
       }
     }
 
-    return rows;
-  }, [dateRange, targetLocations, desks, bookings]);
+    const rows: DailyOccupancyReportRow[] = [];
+    let totalRates = 0;
+    let totalBookings = 0;
+    let totalCancellations = 0;
 
-  // Aggregate Metrics for Live Preview
-  const aggregateMetrics = useMemo(() => {
-    if (dailySummaryData.length === 0) {
-      return { avgOccupancy: 0, totalBookings: 0, uniqueEmployees: 0, totalCancellations: 0 };
+    for (const date of dateRange) {
+      for (const loc of targetLocations) {
+        const totalDesks = activeDeskCountByLocation.get(loc.id) ?? 0;
+        const bucket = buckets.get(makeDateLocationKey(date, loc.id));
+
+        if (bucket) {
+          const bookedDesksCount = bucket.deskIds.size;
+          const occupancyRate =
+            totalDesks > 0 ? Math.round((bookedDesksCount / totalDesks) * 100) : 0;
+
+          totalRates += occupancyRate;
+          totalBookings += bucket.morningCount + bucket.afternoonCount + bucket.fullDayCount;
+          totalCancellations += bucket.cancellationsCount;
+
+          rows.push({
+            date,
+            locationId: loc.id,
+            locationName: loc.name,
+            city: loc.city,
+            country: loc.country,
+            totalDesks,
+            bookedDesksCount,
+            occupancyRate,
+            morningCount: bucket.morningCount,
+            afternoonCount: bucket.afternoonCount,
+            fullDayCount: bucket.fullDayCount,
+            checkedInCount: bucket.checkedInCount,
+            uniqueAttendeesCount: bucket.names.size,
+            attendeeNames: Array.from(bucket.names).join('; '),
+            attendeeDepartments: Array.from(bucket.departments).join('; '),
+            cancellationsCount: bucket.cancellationsCount,
+          });
+        } else {
+          rows.push({
+            date,
+            locationId: loc.id,
+            locationName: loc.name,
+            city: loc.city,
+            country: loc.country,
+            totalDesks,
+            bookedDesksCount: 0,
+            occupancyRate: 0,
+            morningCount: 0,
+            afternoonCount: 0,
+            fullDayCount: 0,
+            checkedInCount: 0,
+            uniqueAttendeesCount: 0,
+            attendeeNames: '',
+            attendeeDepartments: '',
+            cancellationsCount: 0,
+          });
+        }
+      }
     }
 
-    const totalRates = dailySummaryData.reduce((acc, row) => acc + row.occupancyRate, 0);
-    const avgOccupancy = Math.round(totalRates / dailySummaryData.length);
-    const totalBookings = dailySummaryData.reduce((acc, row) => acc + row.morningCount + row.afternoonCount + row.fullDayCount, 0);
-    const totalCancellations = dailySummaryData.reduce((acc, row) => acc + row.cancellationsCount, 0);
+    const avgOccupancy = rows.length > 0 ? Math.round(totalRates / rows.length) : 0;
+    return {
+      rows,
+      avgOccupancy,
+      totalBookings,
+      uniqueEmployees: uniqueEmployeeIds.size,
+      totalCancellations,
+    };
+  }, [
+    dateRange,
+    targetLocations,
+    activeDeskCountByLocation,
+    bookings,
+    selectedLocationId,
+    startDate,
+    endDate,
+  ]);
 
-    // Filter all bookings in the window for unique employees
-    const inWindowBookings = bookings.filter(
-      b => (selectedLocationId === 'all' || b.locationId === selectedLocationId) &&
-           b.date >= startDate &&
-           b.date <= endDate &&
-           b.status !== 'cancelled'
+  const effectiveReport = serverReportQuery.data ?? localReportFallback;
+  const dailySummaryData = effectiveReport.rows;
+  const aggregateMetrics = {
+    avgOccupancy: effectiveReport.avgOccupancy,
+    totalBookings: effectiveReport.totalBookings,
+    uniqueEmployees: effectiveReport.uniqueEmployees,
+    totalCancellations: effectiveReport.totalCancellations,
+  };
+
+  const locSlug = useMemo(() => {
+    if (selectedLocationId === 'all') return 'all-locations';
+    return (
+      locations
+        .find(l => l.id === selectedLocationId)
+        ?.name.split('(')[0]
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '-') || 'office'
     );
-    const uniqueEmployees = new Set(inWindowBookings.map(b => b.userId)).size;
+  }, [selectedLocationId, locations]);
 
-    return { avgOccupancy, totalBookings, uniqueEmployees, totalCancellations };
-  }, [dailySummaryData, bookings, selectedLocationId, startDate, endDate]);
+  // Early return AFTER all hooks to comply with React Rules of Hooks
+  if (!isOpen) return null;
 
   // Presets handler
   const handleApplyPreset = (preset: 'this_month' | 'past_7' | 'past_30' | 'next_14') => {
@@ -196,122 +276,114 @@ export const DailyOccupancyReportModal: React.FC<DailyOccupancyReportModalProps>
     }
   };
 
-  // CSV Generator & Downloader
-  const handleDownloadCSV = () => {
+  // CSV Generator & Blob Downloader (no data: URI length cap)
+  const handleDownloadCSV = async () => {
     setIsExporting(true);
+    setExportError(null);
 
-    const escapeCsv = (val: any) => {
-      if (val === undefined || val === null) return '""';
-      const str = String(val).replace(/"/g, '""');
-      return `"${str}"`;
-    };
+    try {
+      const filename = `deskination-${reportFormat === 'daily_summary' ? 'daily-occupancy' : 'attendance-roster'}-${locSlug}-${startDate}-to-${endDate}.csv`;
 
-    let csvContent = '';
-    const locSlug = selectedLocationId === 'all' 
-      ? 'all-locations' 
-      : (locations.find(l => l.id === selectedLocationId)?.name.split('(')[0].trim().toLowerCase().replace(/\s+/g, '-') || 'office');
+      if (reportFormat === 'daily_summary') {
+        const headers = [
+          'Date',
+          'Office Location',
+          'City',
+          'Country',
+          'Total Active Desks',
+          'Unique Desks Occupied',
+          'Occupancy Rate (%)',
+          'Morning Slots Booked',
+          'Afternoon Slots Booked',
+          'Full Day Slots Booked',
+          'Check-Ins Recorded',
+          'Attendee Headcount',
+          'Attendee Names',
+          'Departments Represented',
+          'Cancellations',
+        ];
 
-    if (reportFormat === 'daily_summary') {
-      // 1. Daily Summary Format
-      const headers = [
-        'Date',
-        'Office Location',
-        'City',
-        'Country',
-        'Total Active Desks',
-        'Unique Desks Occupied',
-        'Occupancy Rate (%)',
-        'Morning Slots Booked',
-        'Afternoon Slots Booked',
-        'Full Day Slots Booked',
-        'Check-Ins Recorded',
-        'Attendee Headcount',
-        'Attendee Names',
-        'Departments Represented',
-        'Cancellations'
-      ];
+        const rows = dailySummaryData.map(r => [
+          r.date,
+          r.locationName,
+          r.city,
+          r.country,
+          r.totalDesks,
+          r.bookedDesksCount,
+          `${r.occupancyRate}%`,
+          r.morningCount,
+          r.afternoonCount,
+          r.fullDayCount,
+          r.checkedInCount,
+          r.uniqueAttendeesCount,
+          r.attendeeNames,
+          r.attendeeDepartments,
+          r.cancellationsCount,
+        ]);
 
-      const rows = dailySummaryData.map(r => [
-        escapeCsv(r.date),
-        escapeCsv(r.locationName),
-        escapeCsv(r.city),
-        escapeCsv(r.country),
-        r.totalDesks,
-        r.bookedDesksCount,
-        `${r.occupancyRate}%`,
-        r.morningCount,
-        r.afternoonCount,
-        r.fullDayCount,
-        r.checkedInCount,
-        r.uniqueAttendeesCount,
-        escapeCsv(r.attendeeNames),
-        escapeCsv(r.attendeeDepartments),
-        r.cancellationsCount
-      ]);
+        downloadCsvBlob(filename, buildCsvContent(headers, rows));
+      } else {
+        const token = await getCurrentIdToken();
+        const targetBookings = token
+          ? await fetchAllMatchingBookings({
+              locationId: selectedLocationId === 'all' ? undefined : selectedLocationId,
+              startDate,
+              endDate,
+            })
+          : bookings.filter(b => {
+              if (selectedLocationId !== 'all' && b.locationId !== selectedLocationId) return false;
+              return b.date >= startDate && b.date <= endDate;
+            });
 
-      csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    } else {
-      // 2. Detailed Individual Attendance Log Format
-      const targetBookings = bookings.filter(b => {
-        if (selectedLocationId !== 'all' && b.locationId !== selectedLocationId) return false;
-        if (b.date < startDate || b.date > endDate) return false;
-        return true;
-      }).sort((a, b) => a.date.localeCompare(b.date));
+        const sortedBookings = [...targetBookings].sort((a, b) => a.date.localeCompare(b.date));
 
-      const headers = [
-        'Booking ID',
-        'Date',
-        'Location Name',
-        'Floor Name',
-        'Desk Code',
-        'Desk Name',
-        'Employee Name',
-        'Employee Email',
-        'Department',
-        'Slot Type',
-        'Attendance Status',
-        'Check-In Timestamp',
-        'Created At',
-        'Booking Notes'
-      ];
+        const headers = [
+          'Booking ID',
+          'Date',
+          'Location Name',
+          'Floor Name',
+          'Desk Code',
+          'Desk Name',
+          'Employee Name',
+          'Employee Email',
+          'Department',
+          'Slot Type',
+          'Attendance Status',
+          'Check-In Timestamp',
+          'Created At',
+          'Booking Notes',
+        ];
 
-      const rows = targetBookings.map(b => [
-        escapeCsv(b.id),
-        escapeCsv(b.date),
-        escapeCsv(b.locationName),
-        escapeCsv(b.floorName),
-        escapeCsv(b.deskCode),
-        escapeCsv(b.deskName),
-        escapeCsv(b.userName),
-        escapeCsv(b.userEmail),
-        escapeCsv(b.userDepartment),
-        escapeCsv(b.slot),
-        escapeCsv(b.status),
-        escapeCsv(b.checkInAt || 'Not Checked In'),
-        escapeCsv(b.createdAt),
-        escapeCsv(b.notes || '')
-      ]);
+        const rows = sortedBookings.map(b => [
+          b.id,
+          b.date,
+          b.locationName,
+          b.floorName,
+          b.deskCode,
+          b.deskName,
+          b.userName,
+          b.userEmail,
+          b.userDepartment,
+          b.slot,
+          b.status,
+          b.checkInAt || 'Not Checked In',
+          b.createdAt,
+          b.notes || '',
+        ]);
 
-      csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+        downloadCsvBlob(filename, buildCsvContent(headers, rows));
+      }
+
+      setSuccessToast(`Report exported successfully! Downloaded: ${filename}`);
+      setTimeout(() => setSuccessToast(null), 4000);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Failed to export CSV report.'
+      );
+    } finally {
+      setIsExporting(false);
     }
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute(
-      'download', 
-      `deskination-${reportFormat === 'daily_summary' ? 'daily-occupancy' : 'attendance-roster'}-${locSlug}-${startDate}-to-${endDate}.csv`
-    );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    setIsExporting(false);
-    setSuccessToast(`Report exported successfully! Downloaded: deskination-${locSlug}-${startDate}-to-${endDate}.csv`);
-    setTimeout(() => setSuccessToast(null), 4000);
   };
-
-  const selectedLocObj = locations.find(l => l.id === selectedLocationId);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
@@ -348,6 +420,13 @@ export const DailyOccupancyReportModal: React.FC<DailyOccupancyReportModalProps>
           </div>
         )}
 
+        {(exportError || serverReportQuery.error) && (
+          <div className="mx-6 mt-4 p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-xs font-medium flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{exportError || serverReportQuery.error}</span>
+          </div>
+        )}
+
         {/* Modal Form Body */}
         <div className="p-6 space-y-5 max-h-[72vh] overflow-y-auto">
           
@@ -369,12 +448,12 @@ export const DailyOccupancyReportModal: React.FC<DailyOccupancyReportModalProps>
                 <div className="text-xs font-semibold text-slate-900">All Offices</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">Global Rollup</div>
                 <div className="text-[10px] text-indigo-700 font-mono mt-1">
-                  {desks.filter(d => d.status === 'active').length} total desks
+                  {totalActiveDesks} total desks
                 </div>
               </button>
 
               {locations.map(loc => {
-                const locDesks = desks.filter(d => d.locationId === loc.id && d.status === 'active');
+                const deskCount = activeDeskCountByLocation.get(loc.id) ?? 0;
                 const isSelected = selectedLocationId === loc.id;
 
                 return (
@@ -391,7 +470,7 @@ export const DailyOccupancyReportModal: React.FC<DailyOccupancyReportModalProps>
                     <div className="text-xs font-semibold text-slate-900 truncate">{loc.name.split('(')[0]}</div>
                     <div className="text-[11px] text-slate-500 mt-0.5">{loc.city}</div>
                     <div className="text-[10px] text-indigo-700 font-mono mt-1">
-                      {locDesks.length} desks
+                      {deskCount} desks
                     </div>
                   </button>
                 );
@@ -499,6 +578,11 @@ export const DailyOccupancyReportModal: React.FC<DailyOccupancyReportModalProps>
               <span className="font-semibold text-slate-900 flex items-center gap-1.5">
                 <TrendingUp className="w-4 h-4 text-indigo-600" />
                 Report Metrics Preview ({dateRange.length} Days Analyzed)
+                {serverReportQuery.isLoading && (
+                  <span className="text-[11px] font-normal text-indigo-600 ml-1">
+                    Syncing…
+                  </span>
+                )}
               </span>
               <span className="text-slate-500 font-mono text-[11px]">
                 {startDate} → {endDate}
@@ -540,7 +624,7 @@ export const DailyOccupancyReportModal: React.FC<DailyOccupancyReportModalProps>
               </div>
               <div className="overflow-x-auto max-h-32 divide-y divide-slate-100 text-xs">
                 {dailySummaryData.slice(0, 4).map((row, idx) => (
-                  <div key={idx} className="px-3 py-1.5 flex items-center justify-between text-[11px] text-slate-700">
+                  <div key={`${row.date}-${row.locationId}-${idx}`} className="px-3 py-1.5 flex items-center justify-between text-[11px] text-slate-700">
                     <span className="font-mono font-medium text-slate-900">{row.date}</span>
                     <span className="truncate max-w-[140px] text-slate-600">{row.locationName.split('(')[0]}</span>
                     <span className="font-mono font-semibold text-slate-900">{row.occupancyRate}% ({row.bookedDesksCount}/{row.totalDesks})</span>
@@ -566,12 +650,16 @@ export const DailyOccupancyReportModal: React.FC<DailyOccupancyReportModalProps>
 
           <button
             type="button"
-            onClick={handleDownloadCSV}
+            onClick={() => void handleDownloadCSV()}
             disabled={isExporting || dateRange.length === 0}
             className="px-5 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 rounded-lg shadow-xs flex items-center gap-2 transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Download CSV Report ({dailySummaryData.length} records)</span>
+            <span>
+              {isExporting
+                ? 'Preparing CSV…'
+                : `Download CSV Report (${dailySummaryData.length} records)`}
+            </span>
           </button>
         </div>
 

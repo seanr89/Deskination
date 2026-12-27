@@ -223,6 +223,33 @@ public sealed record LocationOccupancyResponse(
     int Rate
 );
 
+public sealed record DailyOccupancyReportRow(
+    string Date,
+    string LocationId,
+    string LocationName,
+    string City,
+    string Country,
+    int TotalDesks,
+    int BookedDesksCount,
+    int OccupancyRate,
+    int MorningCount,
+    int AfternoonCount,
+    int FullDayCount,
+    int CheckedInCount,
+    int UniqueAttendeesCount,
+    string AttendeeNames,
+    string AttendeeDepartments,
+    int CancellationsCount
+);
+
+public sealed record DailyOccupancyReportResponse(
+    IReadOnlyList<DailyOccupancyReportRow> Rows,
+    int AvgOccupancy,
+    int TotalBookings,
+    int UniqueEmployees,
+    int TotalCancellations
+);
+
 // --- Request & Response DTOs ---
 
 public sealed record UpsertUserRequest(
