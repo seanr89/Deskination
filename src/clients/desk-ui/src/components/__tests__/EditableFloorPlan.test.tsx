@@ -56,9 +56,16 @@ vi.mock('react', async importOriginal => {
   };
 });
 
-vi.mock('../../context/DeskBookingContext', () => ({
-  useDeskBooking: vi.fn(),
-}));
+vi.mock('../../context/DeskBookingContext', () => {
+  const useDeskBooking = vi.fn();
+  return {
+    useDeskBooking,
+    useWorkspaceSelection: useDeskBooking,
+    useWorkspaceDataContext: useDeskBooking,
+    useWorkspaceAnalyticsContext: useDeskBooking,
+    useWorkspaceActions: useDeskBooking,
+  };
+});
 
 vi.mock('../../services/apiClient', async importOriginal => {
   const actual = await importOriginal<typeof import('../../services/apiClient')>();

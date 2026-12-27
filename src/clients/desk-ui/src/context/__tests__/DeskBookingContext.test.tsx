@@ -4,23 +4,31 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   DeskBookingProvider,
   useDeskBooking,
+  useWorkspaceActions,
+  useWorkspaceAnalyticsContext,
+  useWorkspaceDataContext,
+  useWorkspaceSelection,
   type DeskBookingProviderProps,
 } from '../DeskBookingContext';
+import { useWorkspaceData } from '../../hooks/useWorkspaceData';
 import { loadWorkspaceAnalyticsSnapshot } from '../../hooks/useWorkspaceAnalytics';
-import { getCurrentIdToken } from '../../services/authService';
+import { getCurrentIdToken, subscribeToAuthChanges } from '../../services/authService';
 import {
   ApiError,
   createBookingApi,
   approveBookingRequestApi,
   deleteDeskApi,
   fetchBookingsPage,
+  fetchUsersPage,
   fetchWorkspaceAnalytics,
+  upsertCurrentUser,
   type PaginatedResponse,
 } from '../../services/apiClient';
 import type { Booking, Desk, Location, User } from '../../types/deskBooking';
 
 let activeStateCells: unknown[] | null = null;
 let stateCursor = 0;
+let capturedEffects: (() => void | (() => void))[] = [];
 
 vi.mock('react', async importOriginal => {
   const actual = await importOriginal<typeof import('react')>();
@@ -45,6 +53,13 @@ vi.mock('react', async importOriginal => {
             : updater;
       };
       return [activeStateCells[idx] as T, setState] as const;
+    },
+    useEffect: (effect: () => void | (() => void)) => {
+      if (activeStateCells) {
+        capturedEffects.push(effect);
+        return;
+      }
+      return actual.useEffect(effect);
     },
   };
 });
@@ -230,18 +245,61 @@ describe('DeskBookingContext', () => {
     vi.useRealTimers();
     activeStateCells = null;
     stateCursor = 0;
+    capturedEffects = [];
   });
 
   describe('Provider & Hook Guard', () => {
-    it('throws an explicit error when useDeskBooking is called outside DeskBookingProvider', () => {
-      function OutsideConsumer() {
-        useDeskBooking();
-        return null;
+    it('throws an explicit error when DeskBooking or split context hooks are called outside DeskBookingProvider', () => {
+      const hooks = [
+        { name: 'useDeskBooking', fn: useDeskBooking },
+        { name: 'useWorkspaceSelection', fn: useWorkspaceSelection },
+        { name: 'useWorkspaceDataContext', fn: useWorkspaceDataContext },
+        { name: 'useWorkspaceAnalyticsContext', fn: useWorkspaceAnalyticsContext },
+        { name: 'useWorkspaceActions', fn: useWorkspaceActions },
+      ];
+
+      for (const { name, fn } of hooks) {
+        function OutsideConsumer() {
+          fn();
+          return null;
+        }
+
+        expect(() => renderToStaticMarkup(<OutsideConsumer />)).toThrow(
+          `${name} must be used within a DeskBookingProvider`
+        );
+      }
+    });
+
+    it('provides split contexts inside DeskBookingProvider matching the facade', () => {
+      let selection: ReturnType<typeof useWorkspaceSelection> | undefined;
+      let dataCtx: ReturnType<typeof useWorkspaceDataContext> | undefined;
+      let analyticsCtx: ReturnType<typeof useWorkspaceAnalyticsContext> | undefined;
+      let actionsCtx: ReturnType<typeof useWorkspaceActions> | undefined;
+
+      function SplitConsumer() {
+        selection = useWorkspaceSelection();
+        dataCtx = useWorkspaceDataContext();
+        analyticsCtx = useWorkspaceAnalyticsContext();
+        actionsCtx = useWorkspaceActions();
+        return <div>ok</div>;
       }
 
-      expect(() => renderToStaticMarkup(<OutsideConsumer />)).toThrow(
-        'useDeskBooking must be used within a DeskBookingProvider'
+      renderToStaticMarkup(
+        <DeskBookingProvider
+          initialUsers={[employeeUser]}
+          initialCurrentUser={employeeUser}
+          initialLocations={[londonLocation]}
+        >
+          <SplitConsumer />
+        </DeskBookingProvider>
       );
+
+      expect(selection?.currentLocationId).toBe('loc-london');
+      expect(dataCtx?.currentUser).toEqual(employeeUser);
+      expect(typeof analyticsCtx?.ensureUserStats).toBe('function');
+      expect(typeof analyticsCtx?.ensureDateAvailability).toBe('function');
+      expect(typeof analyticsCtx?.ensureColleagues).toBe('function');
+      expect(typeof actionsCtx?.ensureUsersLoaded).toBe('function');
     });
 
     it('initializes empty default state when no initial props are passed and selects first location/floor when provided', () => {
@@ -422,6 +480,7 @@ describe('DeskBookingContext', () => {
 
       const p1 = ctx.refreshWorkspace();
       const p2 = ctx.refreshWorkspace();
+      expect(fetchUsersPage).not.toHaveBeenCalled();
       expect(fetchBookingsPage).toHaveBeenCalledTimes(1);
       expect(fetchBookingsPage).toHaveBeenCalledWith(
         {
@@ -473,6 +532,115 @@ describe('DeskBookingContext', () => {
       expect(afterLoadMoreCtx.bookings.map(b => b.id)).toEqual(['bkg-page-1', 'bkg-page-2']);
       expect(afterLoadMoreCtx.bookingsHasMore).toBe(false);
       expect(afterLoadMoreCtx.bookingsTotalCount).toBe(2);
+    });
+
+    it('loads users lazily via ensureUsersLoaded once and clears state on sign-out', async () => {
+      let authListener: ((fbUser: unknown) => void) | undefined;
+      vi.mocked(subscribeToAuthChanges).mockImplementationOnce(cb => {
+        authListener = cb as (fbUser: unknown) => void;
+        return () => {};
+      });
+      vi.mocked(getCurrentIdToken).mockResolvedValue('mock-jwt-token');
+      vi.mocked(fetchUsersPage).mockResolvedValueOnce({
+        items: [employeeUser, otherUser],
+        totalCount: 2,
+        hasMore: false,
+        nextCursor: null,
+      });
+
+      activeStateCells = [];
+      capturedEffects = [];
+      stateCursor = 0;
+      let ctx = renderProviderAndCapture({
+        initialCurrentUser: employeeUser,
+        initialLocations: [londonLocation],
+        initialBookings: [makeBooking()],
+      });
+
+      // Run effects to subscribe auth listener
+      for (const eff of capturedEffects) {
+        eff();
+      }
+      expect(fetchUsersPage).not.toHaveBeenCalled();
+
+      await ctx.ensureUsersLoaded();
+      expect(fetchUsersPage).toHaveBeenCalledTimes(1);
+      await ctx.ensureUsersLoaded();
+      expect(fetchUsersPage).toHaveBeenCalledTimes(1);
+
+      stateCursor = 0;
+      ctx = renderProviderAndCapture({
+        initialCurrentUser: employeeUser,
+        initialLocations: [londonLocation],
+        initialBookings: [makeBooking()],
+      });
+      expect(ctx.users.map(u => u.id)).toEqual([employeeUser.id, otherUser.id]);
+
+      // Sign-out must clear users, currentUser, and bookings
+      expect(authListener).toBeDefined();
+      authListener!(null);
+
+      stateCursor = 0;
+      ctx = renderProviderAndCapture({
+        initialCurrentUser: employeeUser,
+        initialLocations: [londonLocation],
+        initialBookings: [makeBooking()],
+      });
+      expect(ctx.currentUser.id).toBe('');
+      expect(ctx.users).toEqual([]);
+      expect(ctx.bookings).toEqual([]);
+      expect(ctx.bookingsTotalCount).toBe(0);
+    });
+
+    it('does not bump dataVersion when upsertUser returns unchanged analytics-relevant fields', async () => {
+      vi.mocked(getCurrentIdToken).mockResolvedValue('mock-jwt-token');
+      vi.mocked(upsertCurrentUser).mockResolvedValueOnce({
+        ...employeeUser,
+        jobTitle: 'Staff Software Engineer',
+      });
+
+      activeStateCells = [];
+      capturedEffects = [];
+      const renderData = () => {
+        stateCursor = 0;
+        let captured!: ReturnType<typeof useWorkspaceData>;
+        function Harness() {
+          captured = useWorkspaceData({
+            initialCurrentUser: employeeUser,
+            initialLocations: [londonLocation],
+          });
+          return null;
+        }
+        renderToStaticMarkup(<Harness />);
+        return captured;
+      };
+
+      let data = renderData();
+      expect(data.dataVersion).toBe(0);
+
+      data.upsertUser({
+        ...employeeUser,
+        jobTitle: 'Staff Software Engineer',
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      data = renderData();
+      expect(data.currentUser.jobTitle).toBe('Staff Software Engineer');
+      expect(data.dataVersion).toBe(0);
+
+      // Material change (department change) MUST bump dataVersion
+      vi.mocked(upsertCurrentUser).mockResolvedValueOnce({
+        ...employeeUser,
+        department: 'Platform',
+      });
+      data.upsertUser({
+        ...employeeUser,
+        department: 'Platform',
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      data = renderData();
+      expect(data.dataVersion).toBe(1);
     });
   });
 

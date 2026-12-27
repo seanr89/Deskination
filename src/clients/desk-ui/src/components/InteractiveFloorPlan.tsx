@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { Desk, Floor, SlotType, Booking } from '../types/deskBooking';
-import { useDeskBooking } from '../context/DeskBookingContext';
+import {
+  useWorkspaceAnalyticsContext,
+  useWorkspaceDataContext,
+} from '../context/DeskBookingContext';
 import { hasAdminAccess } from '../utils/roleUtils';
 import { Monitor, Laptop, Sun, VolumeX, ShieldAlert, Check, User, Info, Lock, Shield, Clock } from 'lucide-react';
 
@@ -23,7 +26,8 @@ export const InteractiveFloorPlan: React.FC<InteractiveFloorPlanProps> = ({
   selectedDeskId,
   onOpenEditor,
 }) => {
-  const { getDeskAvailability, bookings, currentUser } = useDeskBooking();
+  const { getDeskAvailability } = useWorkspaceAnalyticsContext();
+  const { bookings, currentUser } = useWorkspaceDataContext();
   const [hoveredDesk, setHoveredDesk] = useState<Desk | null>(null);
 
   // Compute live availability and active booking for each desk on this floor

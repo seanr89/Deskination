@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { Desk, SlotType, Booking } from '../types/deskBooking';
-import { useDeskBooking } from '../context/DeskBookingContext';
+import {
+  useWorkspaceActions,
+  useWorkspaceAnalyticsContext,
+  useWorkspaceDataContext,
+  useWorkspaceSelection,
+} from '../context/DeskBookingContext';
 import { downloadCalendarEvent } from '../utils/calendarExport';
 import { hasAdminAccess } from '../utils/roleUtils';
 import { 
@@ -31,17 +36,10 @@ interface DeskModalProps {
 }
 
 export const DeskModal: React.FC<DeskModalProps> = ({ desk, onClose, onBookingSuccess }) => {
-  const { 
-    currentUser, 
-    selectedDate, 
-    selectedSlot, 
-    bookDesk, 
-    requestDeskBooking,
-    cancelBooking, 
-    getDeskAvailability, 
-    bookings, 
-    locations 
-  } = useDeskBooking();
+  const { currentUser, bookings, locations } = useWorkspaceDataContext();
+  const { selectedDate, selectedSlot } = useWorkspaceSelection();
+  const { getDeskAvailability } = useWorkspaceAnalyticsContext();
+  const { bookDesk, requestDeskBooking, cancelBooking } = useWorkspaceActions();
 
   const [slotChoice, setSlotChoice] = useState<SlotType>(selectedSlot);
   const [notes, setNotes] = useState('');

@@ -41,6 +41,7 @@ export interface UseAdminWorkspaceActionsParams {
   setSelectedDate: React.Dispatch<React.SetStateAction<string>>;
   setSelectedSlot: React.Dispatch<React.SetStateAction<SlotType>>;
   bumpDataVersion: () => void;
+  pruneLocationCache?: (locationId: string) => void;
   runAuthenticatedApi: <T>(action: () => Promise<T>, onError?: () => void) => Promise<T | null>;
 }
 
@@ -59,6 +60,7 @@ export function useAdminWorkspaceActions({
   setSelectedDate,
   setSelectedSlot,
   bumpDataVersion,
+  pruneLocationCache,
   runAuthenticatedApi,
 }: UseAdminWorkspaceActionsParams) {
   const locationsRef = useRef(locations);
@@ -69,6 +71,12 @@ export function useAdminWorkspaceActions({
 
   const bookingsRef = useRef(bookings);
   bookingsRef.current = bookings;
+
+  const currentLocationIdRef = useRef(currentLocationId);
+  currentLocationIdRef.current = currentLocationId;
+
+  const currentFloorIdRef = useRef(currentFloorId);
+  currentFloorIdRef.current = currentFloorId;
 
   const updateDeskAllocation = useCallback(
     (
@@ -173,13 +181,13 @@ export function useAdminWorkspaceActions({
       const previousLocations = locationsRef.current;
       const previousDesks = desksRef.current;
       const previousBookings = bookingsRef.current;
-      const previousLocationId = currentLocationId;
-      const previousFloorId = currentFloorId;
+      const previousLocationId = currentLocationIdRef.current;
+      const previousFloorId = currentFloorIdRef.current;
 
       setLocations(prev => prev.filter(l => l.id !== id));
       setDesks(prev => prev.filter(d => d.locationId !== id));
       setBookings(prev => prev.filter(b => b.locationId !== id));
-      if (currentLocationId === id) {
+      if (previousLocationId === id) {
         const remaining = previousLocations.filter(l => l.id !== id);
         if (remaining.length > 0) {
           setCurrentLocationId(remaining[0].id);
@@ -197,19 +205,19 @@ export function useAdminWorkspaceActions({
         }
       ).then(res => {
         if (res !== null) {
+          pruneLocationCache?.(id);
           bumpDataVersion();
         }
       });
     },
     [
-      currentLocationId,
-      currentFloorId,
       setLocations,
       setDesks,
       setBookings,
       setCurrentLocationId,
       setCurrentFloorId,
       runAuthenticatedApi,
+      pruneLocationCache,
       bumpDataVersion,
     ]
   );

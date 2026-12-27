@@ -18,6 +18,11 @@ export interface UseBookingActionsParams {
   currentUser: User;
   setApiError: React.Dispatch<React.SetStateAction<string | null>>;
   bumpDataVersion: () => void;
+  invalidateBookingAnalytics?: (params: {
+    locationId: string;
+    date: string;
+    userId?: string;
+  }) => void;
   runAuthenticatedApi: <T>(action: () => Promise<T>, onError?: () => void) => Promise<T | null>;
 }
 
@@ -27,10 +32,28 @@ export function useBookingActions({
   currentUser,
   setApiError,
   bumpDataVersion,
+  invalidateBookingAnalytics,
   runAuthenticatedApi,
 }: UseBookingActionsParams) {
   const bookingsRef = useRef(bookings);
   bookingsRef.current = bookings;
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
+
+  const notifyBookingChanged = useCallback(
+    (booking: Booking) => {
+      if (invalidateBookingAnalytics) {
+        invalidateBookingAnalytics({
+          locationId: booking.locationId,
+          date: booking.date,
+          userId: booking.userId,
+        });
+      } else {
+        bumpDataVersion();
+      }
+    },
+    [invalidateBookingAnalytics, bumpDataVersion]
+  );
 
   const submitBooking = useCallback(
     async (
@@ -68,7 +91,7 @@ export function useBookingActions({
         const createdBooking = res.booking;
         setBookings(prev => [createdBooking, ...prev]);
         setApiError(null);
-        bumpDataVersion();
+        notifyBookingChanged(createdBooking);
 
         return {
           success: true,
@@ -81,7 +104,7 @@ export function useBookingActions({
         return { success: false, message };
       }
     },
-    [setBookings, setApiError, bumpDataVersion]
+    [setBookings, setApiError, notifyBookingChanged]
   );
 
   const bookDesk = useCallback(
@@ -105,7 +128,7 @@ export function useBookingActions({
             ? {
                 ...b,
                 status: 'confirmed',
-                reviewedBy: currentUser.name,
+                reviewedBy: currentUserRef.current.name,
                 reviewedAt: new Date().toISOString(),
                 reviewNotes: note || 'Approved by office manager',
               }
@@ -123,13 +146,13 @@ export function useBookingActions({
       ).then(updated => {
         if (updated) {
           setBookings(prev => prev.map(b => (b.id === bookingId ? updated : b)));
-          bumpDataVersion();
+          notifyBookingChanged(updated);
         }
       });
 
       return true;
     },
-    [currentUser.name, setBookings, runAuthenticatedApi, bumpDataVersion]
+    [setBookings, runAuthenticatedApi, notifyBookingChanged]
   );
 
   const rejectBookingRequest = useCallback(
@@ -141,7 +164,7 @@ export function useBookingActions({
             ? {
                 ...b,
                 status: 'rejected',
-                reviewedBy: currentUser.name,
+                reviewedBy: currentUserRef.current.name,
                 reviewedAt: new Date().toISOString(),
                 reviewNotes: reason || 'Declined by office manager',
               }
@@ -159,13 +182,13 @@ export function useBookingActions({
       ).then(updated => {
         if (updated) {
           setBookings(prev => prev.map(b => (b.id === bookingId ? updated : b)));
-          bumpDataVersion();
+          notifyBookingChanged(updated);
         }
       });
 
       return true;
     },
-    [currentUser.name, setBookings, runAuthenticatedApi, bumpDataVersion]
+    [setBookings, runAuthenticatedApi, notifyBookingChanged]
   );
 
   const cancelBooking = useCallback(
@@ -196,13 +219,13 @@ export function useBookingActions({
       ).then(updated => {
         if (updated) {
           setBookings(prev => prev.map(b => (b.id === bookingId ? updated : b)));
-          bumpDataVersion();
+          notifyBookingChanged(updated);
         }
       });
 
       return true;
     },
-    [setBookings, runAuthenticatedApi, bumpDataVersion]
+    [setBookings, runAuthenticatedApi, notifyBookingChanged]
   );
 
   const checkInBooking = useCallback(
@@ -230,13 +253,13 @@ export function useBookingActions({
       ).then(updated => {
         if (updated) {
           setBookings(prev => prev.map(b => (b.id === bookingId ? updated : b)));
-          bumpDataVersion();
+          notifyBookingChanged(updated);
         }
       });
 
       return true;
     },
-    [setBookings, runAuthenticatedApi, bumpDataVersion]
+    [setBookings, runAuthenticatedApi, notifyBookingChanged]
   );
 
   return {

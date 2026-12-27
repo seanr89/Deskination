@@ -1,5 +1,9 @@
 import React, { useState, useMemo } from 'react';
-import { useDeskBooking } from '../context/DeskBookingContext';
+import {
+  useWorkspaceAnalyticsContext,
+  useWorkspaceDataContext,
+  useWorkspaceSelection,
+} from '../context/DeskBookingContext';
 import { Location, Desk, SlotType, Booking } from '../types/deskBooking';
 import { getTodayIsoDate, formatIsoDate } from '../utils/dateUtils';
 import { 
@@ -33,16 +37,9 @@ export const DeskAvailabilityCalendarView: React.FC<DeskAvailabilityCalendarView
   onSelectDateAndSwitchToMap,
   onSelectDateAndSwitchToGrid
 }) => {
-  const {
-    desks,
-    bookings,
-    currentUser,
-    selectedDate,
-    setSelectedDate,
-    selectedSlot,
-    setSelectedSlot,
-    getDeskAvailability
-  } = useDeskBooking();
+  const { desks, bookings, currentUser } = useWorkspaceDataContext();
+  const { selectedDate, setSelectedDate, selectedSlot, setSelectedSlot } = useWorkspaceSelection();
+  const { getDeskAvailability } = useWorkspaceAnalyticsContext();
 
   // Mode: monthly calendar grid vs weekly detailed columns
   const [calendarMode, setCalendarMode] = useState<'month' | 'week'>('month');

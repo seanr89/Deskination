@@ -349,10 +349,12 @@ export function fetchUserById(id: string): Promise<User> {
 
 export function fetchUserStats(
   id: string,
-  params?: { referenceDate?: string; month?: string }
+  params?: { referenceDate?: string; month?: string },
+  options?: ApiCallOptions
 ): Promise<UserStats> {
   return apiRequest<UserStats>(
-    `/api/users/${encodeURIComponent(id)}/stats${buildQueryString(params)}`
+    `/api/users/${encodeURIComponent(id)}/stats${buildQueryString(params)}`,
+    options
   );
 }
 
@@ -404,32 +406,38 @@ export function updateFloorElementsApi(
 
 export function fetchLocationOccupancy(
   locationId: string,
-  date: string
+  date: string,
+  options?: ApiCallOptions
 ): Promise<{ total: number; booked: number; rate: number }> {
   return apiRequest<{ total: number; booked: number; rate: number }>(
-    `/api/locations/${encodeURIComponent(locationId)}/occupancy${buildQueryString({ date })}`
+    `/api/locations/${encodeURIComponent(locationId)}/occupancy${buildQueryString({ date })}`,
+    options
   );
 }
 
 export function fetchLocationOccupancyRange(
   locationId: string,
   startDate: string,
-  endDate: string
+  endDate: string,
+  options?: ApiCallOptions
 ): Promise<Record<string, { total: number; booked: number; rate: number }>> {
   return apiRequest<Record<string, { total: number; booked: number; rate: number }>>(
     `/api/locations/${encodeURIComponent(locationId)}/occupancy/range${buildQueryString({
       startDate,
       endDate,
-    })}`
+    })}`,
+    options
   );
 }
 
 export function fetchLocationColleagues(
   locationId: string,
-  date: string
+  date: string,
+  options?: ApiCallOptions
 ): Promise<Booking[]> {
   return apiRequest<Booking[]>(
-    `/api/locations/${encodeURIComponent(locationId)}/colleagues${buildQueryString({ date })}`
+    `/api/locations/${encodeURIComponent(locationId)}/colleagues${buildQueryString({ date })}`,
+    options
   );
 }
 
@@ -474,13 +482,17 @@ export function fetchDeskAvailability(
   );
 }
 
-export function fetchDesksAvailability(params?: {
-  date?: string;
-  locationId?: string;
-  floorId?: string;
-}): Promise<Record<string, SlotAvailability>> {
+export function fetchDesksAvailability(
+  params?: {
+    date?: string;
+    locationId?: string;
+    floorId?: string;
+  },
+  options?: ApiCallOptions
+): Promise<Record<string, SlotAvailability>> {
   return apiRequest<Record<string, SlotAvailability>>(
-    `/api/desks/availability${buildQueryString(params)}`
+    `/api/desks/availability${buildQueryString(params)}`,
+    options
   );
 }
 

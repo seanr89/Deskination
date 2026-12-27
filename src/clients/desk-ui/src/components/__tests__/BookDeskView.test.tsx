@@ -5,9 +5,16 @@ import { BookDeskView } from '../BookDeskView';
 import * as DeskBookingContext from '../../context/DeskBookingContext';
 import type { Location, User } from '../../types/deskBooking';
 
-vi.mock('../../context/DeskBookingContext', () => ({
-  useDeskBooking: vi.fn(),
-}));
+vi.mock('../../context/DeskBookingContext', () => {
+  const useDeskBooking = vi.fn();
+  return {
+    useDeskBooking,
+    useWorkspaceSelection: useDeskBooking,
+    useWorkspaceDataContext: useDeskBooking,
+    useWorkspaceAnalyticsContext: useDeskBooking,
+    useWorkspaceActions: useDeskBooking,
+  };
+});
 
 const mockUser: User = {
   id: 'usr-1',
@@ -83,6 +90,10 @@ function createContextMock(overrides: Partial<ReturnType<typeof DeskBookingConte
     })),
     getLocationOccupancy: vi.fn(() => ({ total: 0, booked: 0, rate: 0 })),
     getColleaguesInOfficeToday: vi.fn(() => []),
+    ensureUsersLoaded: vi.fn(async () => {}),
+    ensureUserStats: vi.fn(),
+    ensureDateAvailability: vi.fn(),
+    ensureColleagues: vi.fn(),
     isHydrating: false,
     bookingsTotalCount: 0,
     bookingsHasMore: false,
