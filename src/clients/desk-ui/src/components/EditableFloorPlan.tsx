@@ -91,7 +91,25 @@ export const EditableFloorPlan: React.FC<EditableFloorPlanProps> = ({
 
   const baselineDesksRef = useRef<Desk[]>(localDesks);
   const baselineElementsRef = useRef<FloorElement[]>(localElements);
+  const elementsHydratedRef = useRef<boolean>(floor.elements !== undefined);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (elementsHydratedRef.current || floor.elements === undefined) {
+      return;
+    }
+
+    elementsHydratedRef.current = true;
+    setLocalElements(prev => {
+      if (prev !== baselineElementsRef.current) {
+        return prev;
+      }
+
+      const next = floor.elements && floor.elements.length > 0 ? [...floor.elements] : prev;
+      baselineElementsRef.current = next;
+      return next;
+    });
+  }, [floor.elements]);
 
   // Selected item: { type: 'desk' | 'element', id: string } | null
   const [selectedId, setSelectedId] = useState<string | null>(null);

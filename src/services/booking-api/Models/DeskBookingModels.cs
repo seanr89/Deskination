@@ -133,6 +133,7 @@ public sealed record Floor(
     string Name,
     int Level,
     IReadOnlyList<Zone> Zones,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyList<FloorElement>? Elements = null
 );
 
@@ -173,6 +174,47 @@ public sealed record Booking(
     string? ReviewedBy = null,
     string? ReviewedAt = null,
     string? ReviewNotes = null
+);
+
+public sealed record ColleaguePresenceDto(
+    string Id,
+    string UserId,
+    string UserName,
+    string UserDepartment,
+    string DeskId,
+    string DeskCode,
+    string FloorId,
+    SlotType Slot,
+    BookingStatus Status
+);
+
+public sealed record BookingListItemDto(
+    string Id,
+    string DeskId,
+    string DeskCode,
+    string DeskName,
+    string LocationId,
+    string LocationName,
+    string FloorId,
+    string FloorName,
+    string UserId,
+    string UserName,
+    string UserDepartment,
+    string Date,
+    SlotType Slot,
+    BookingStatus Status,
+    string CreatedAt
+);
+
+public sealed record UserDirectoryItemDto(
+    string Id,
+    string Name,
+    Role Role,
+    string Department,
+    string JobTitle,
+    string AvatarColor,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Email = null
 );
 
 public sealed record BookedBySlotInfo(
@@ -374,7 +416,7 @@ public sealed record WorkspaceSnapshotResponse(
 public sealed record WorkspaceAnalyticsResponse(
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, SlotAvailability>> AvailabilityByDate,
     IReadOnlyDictionary<string, LocationOccupancyResponse> OccupancyByDate,
-    IReadOnlyDictionary<string, IReadOnlyList<Booking>> ColleaguesByDate,
+    IReadOnlyDictionary<string, IReadOnlyList<ColleaguePresenceDto>> ColleaguesByDate,
     UserStats? UserStats = null
 );
 

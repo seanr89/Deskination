@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import type { Booking, Desk, Location, SlotType, User } from '../types/deskBooking';
+import type { Booking, Desk, Location, SlotType, User, UserDirectoryItem } from '../types/deskBooking';
 import { EMPTY_USER, type DeskBookingProviderProps } from '../context/deskBookingTypes';
 import { formatIsoDate, getTodayIsoDate } from '../utils/dateUtils';
 import { getCurrentIdToken, subscribeToAuthChanges } from '../services/authService';
@@ -8,6 +8,7 @@ import {
   createUserApi,
   fetchBookingsPage,
   fetchDesksPage,
+  fetchLocationFloor,
   fetchLocations,
   fetchUsersPage,
   isAbortError,
@@ -70,7 +71,7 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
     initialBookings = [],
   } = props;
 
-  const [users, setUsers] = useState<User[]>(initialUsers);
+  const [users, setUsers] = useState<UserDirectoryItem[]>(initialUsers);
   const [currentUser, setCurrentUser] = useState<User>(initialCurrentUser);
   const [locations, setLocations] = useState<Location[]>(initialLocations);
   const [currentLocationId, setCurrentLocationId] = useState<string>(
@@ -97,6 +98,11 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
   const inFlightUsersLoadRef = useRef<Promise<void> | null>(null);
   const usersLoadAbortRef = useRef<AbortController | null>(null);
   const usersLoadedRef = useRef<boolean>(false);
+  const loadedFloorsRef = useRef<Set<string>>(new Set());
+  const inFlightFloorLoadsRef = useRef<Map<string, Promise<void>>>(new Map());
+  const floorLoadAbortsRef = useRef<Map<string, AbortController>>(new Map());
+  const locationsRef = useRef<Location[]>(locations);
+  locationsRef.current = locations;
   const lastHydratedUidRef = useRef<string | null>(null);
   const lastSyncedUserSignatureRef = useRef<string | null>(null);
   const currentUserRef = useRef<User>(currentUser);
@@ -155,7 +161,7 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
         setBookingsHydrationStartDate(startDate);
         const shouldRefreshUsers = usersLoadedRef.current;
         const [remoteLocations, remoteDesks, remoteBookingsPage, remoteUsers] = await Promise.all([
-          fetchLocations({ signal }),
+          fetchLocations({ includeElements: false, signal }),
           drainOffsetPages(params => fetchDesksPage(params, { signal }), signal),
           fetchBookingsPage(
             {
@@ -166,12 +172,19 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
           ),
           shouldRefreshUsers
             ? drainOffsetPages(params => fetchUsersPage(params, { signal }), signal)
-            : Promise.resolve<User[] | null>(null),
+            : Promise.resolve<UserDirectoryItem[] | null>(null),
         ]);
 
         if (signal.aborted) {
           return;
         }
+
+        for (const abortController of floorLoadAbortsRef.current.values()) {
+          abortController.abort();
+        }
+        floorLoadAbortsRef.current.clear();
+        inFlightFloorLoadsRef.current.clear();
+        loadedFloorsRef.current.clear();
 
         if (remoteUsers !== null) {
           setUsers(remoteUsers);
@@ -265,6 +278,76 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
     return task;
   }, []);
 
+  const ensureFloorLoaded = useCallback(async (locationId: string, floorId: string) => {
+    if (!locationId || !floorId) {
+      return;
+    }
+
+    const floorKey = `${locationId}:${floorId}`;
+    if (loadedFloorsRef.current.has(floorKey)) {
+      return;
+    }
+
+    const existingLoc = locationsRef.current.find(l => l.id === locationId);
+    const existingFloor = existingLoc?.floors.find(f => f.id === floorId);
+    if (existingFloor && existingFloor.elements !== undefined) {
+      loadedFloorsRef.current.add(floorKey);
+      return;
+    }
+
+    const existingTask = inFlightFloorLoadsRef.current.get(floorKey);
+    if (existingTask) {
+      return existingTask;
+    }
+
+    const controller = new AbortController();
+    floorLoadAbortsRef.current.set(floorKey, controller);
+    const { signal } = controller;
+
+    const task = (async () => {
+      try {
+        const token = await getCurrentIdToken();
+        if (!token || signal.aborted) {
+          return;
+        }
+
+        const loadedFloor = await fetchLocationFloor(locationId, floorId, { signal });
+        if (signal.aborted) {
+          return;
+        }
+
+        loadedFloorsRef.current.add(floorKey);
+        setLocations(prev =>
+          prev.map(loc =>
+            loc.id === locationId
+              ? {
+                  ...loc,
+                  floors: loc.floors.map(fl =>
+                    fl.id === floorId ? loadedFloor : fl
+                  ),
+                }
+              : loc
+          )
+        );
+      } catch (err) {
+        if (signal.aborted || isAbortError(err)) {
+          return;
+        }
+        setApiError(
+          extractApiErrorMessage(err, 'Unable to load floor layout from booking-api.')
+        );
+      } finally {
+        if (floorLoadAbortsRef.current.get(floorKey) === controller) {
+          floorLoadAbortsRef.current.delete(floorKey);
+          inFlightFloorLoadsRef.current.delete(floorKey);
+        }
+      }
+    })();
+
+    inFlightFloorLoadsRef.current.set(floorKey, task);
+    return task;
+  }, []);
+
   const loadMoreBookings = useCallback(async () => {
     if (!bookingsHasMore || !bookingsNextCursor || isLoadingMoreBookings) {
       return;
@@ -301,6 +384,12 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
       if (!fbUser) {
         hydrationAbortControllerRef.current?.abort();
         usersLoadAbortRef.current?.abort();
+        for (const abortController of floorLoadAbortsRef.current.values()) {
+          abortController.abort();
+        }
+        floorLoadAbortsRef.current.clear();
+        inFlightFloorLoadsRef.current.clear();
+        loadedFloorsRef.current.clear();
         lastHydratedUidRef.current = null;
         lastSyncedUserSignatureRef.current = null;
         usersLoadedRef.current = false;
@@ -324,6 +413,11 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
       unsubscribe();
       hydrationAbortControllerRef.current?.abort();
       usersLoadAbortRef.current?.abort();
+      for (const abortController of floorLoadAbortsRef.current.values()) {
+        abortController.abort();
+      }
+      floorLoadAbortsRef.current.clear();
+      inFlightFloorLoadsRef.current.clear();
     };
   }, [hydrateFromBackend]);
 
@@ -333,7 +427,9 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
 
       setUsers(prev => {
         const idx = prev.findIndex(
-          u => u.id === user.id || u.email.toLowerCase() === user.email.toLowerCase()
+          u =>
+            u.id === user.id ||
+            (Boolean(u.email) && u.email!.toLowerCase() === user.email.toLowerCase())
         );
         if (idx === -1) {
           return [...prev, user];
@@ -392,7 +488,9 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
           }
           setUsers(prev => {
             const idx = prev.findIndex(
-              u => u.id === saved.id || u.email.toLowerCase() === saved.email.toLowerCase()
+              u =>
+                u.id === saved.id ||
+                (Boolean(u.email) && u.email!.toLowerCase() === saved.email.toLowerCase())
             );
             if (idx === -1) return [...prev, saved];
             const next = [...prev];
@@ -420,6 +518,7 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
     users,
     setUsers,
     ensureUsersLoaded,
+    ensureFloorLoaded,
     currentUser,
     setCurrentUser,
     upsertUser,

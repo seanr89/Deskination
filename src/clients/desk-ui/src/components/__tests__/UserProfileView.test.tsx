@@ -125,6 +125,7 @@ function createDeskContextMock(
     getLocationOccupancy: vi.fn(() => ({ total: 0, booked: 0, rate: 0 })),
     getColleaguesInOfficeToday: vi.fn(() => []),
     ensureUsersLoaded: vi.fn(async () => {}),
+    ensureFloorLoaded: vi.fn(async () => {}),
     ensureUserStats: vi.fn(),
     ensureDateAvailability: vi.fn(),
     ensureColleagues: vi.fn(),

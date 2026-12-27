@@ -61,6 +61,7 @@ export const AdminConsole: React.FC = () => {
   } = useWorkspaceDataContext();
   const {
     ensureUsersLoaded,
+    ensureFloorLoaded,
     addLocation,
     updateLocation,
     deleteLocation,
@@ -79,6 +80,12 @@ export const AdminConsole: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'bookings' | 'approvals' | 'desks' | 'locations' | 'layout' | 'analytics'>('bookings');
   const [layoutLocId, setLayoutLocId] = useState(locations[0]?.id || '');
   const [layoutFloorId, setLayoutFloorId] = useState(locations[0]?.floors[0]?.id || '');
+
+  useEffect(() => {
+    if (activeTab === 'layout' && layoutLocId && layoutFloorId) {
+      void ensureFloorLoaded(layoutLocId, layoutFloorId);
+    }
+  }, [activeTab, layoutLocId, layoutFloorId, ensureFloorLoaded]);
   const [showOccupancyReportModal, setShowOccupancyReportModal] = useState<boolean>(false);
   
   // Bookings Filter State
@@ -1451,6 +1458,7 @@ export const AdminConsole: React.FC = () => {
 
             return (
               <EditableFloorPlan
+                key={floor.id}
                 floor={floor}
                 desks={floorDesks}
                 onClose={() => setActiveTab('bookings')}

@@ -15,7 +15,10 @@ public static class UsersEndpoints
             .RequireAuthorization(AuthPolicies.EmployeeOrAdmin);
 
         group.MapGet("/", async (
+            ClaimsPrincipal principal,
             DeskinationDbContext db,
+            RequestUserContext userContext,
+            BootstrapOwnerOptions ownerOptions,
             HttpResponse response,
             CancellationToken cancellationToken,
             string? search = null,
@@ -45,6 +48,13 @@ public static class UsersEndpoints
                 parsedRole = roleValue;
             }
 
+            var includeEmail = principal.IsAdminUser(ownerOptions);
+            if (!includeEmail)
+            {
+                var caller = await userContext.ResolveAuthenticatedUserAsync(principal, cancellationToken);
+                includeEmail = caller.Role.HasAdminPrivileges();
+            }
+
             var isNpgsql = db.Database.IsNpgsql();
             IQueryable<User> query = db.Users.AsNoTracking();
 
@@ -66,20 +76,30 @@ public static class UsersEndpoints
                 if (isNpgsql)
                 {
                     var pattern = SearchQueryHelper.BuildContainsLikePattern(termTrimmed);
-                    query = query.Where(u =>
-                        EF.Functions.ILike(u.Name, pattern) ||
-                        EF.Functions.ILike(u.Email, pattern) ||
-                        EF.Functions.ILike(u.Department, pattern) ||
-                        EF.Functions.ILike(u.JobTitle, pattern));
+                    query = includeEmail
+                        ? query.Where(u =>
+                            EF.Functions.ILike(u.Name, pattern) ||
+                            EF.Functions.ILike(u.Email, pattern) ||
+                            EF.Functions.ILike(u.Department, pattern) ||
+                            EF.Functions.ILike(u.JobTitle, pattern))
+                        : query.Where(u =>
+                            EF.Functions.ILike(u.Name, pattern) ||
+                            EF.Functions.ILike(u.Department, pattern) ||
+                            EF.Functions.ILike(u.JobTitle, pattern));
                 }
                 else
                 {
                     var termLower = termTrimmed.ToLowerInvariant();
-                    query = query.Where(u =>
-                        u.Name.ToLower().Contains(termLower) ||
-                        u.Email.ToLower().Contains(termLower) ||
-                        u.Department.ToLower().Contains(termLower) ||
-                        u.JobTitle.ToLower().Contains(termLower));
+                    query = includeEmail
+                        ? query.Where(u =>
+                            u.Name.ToLower().Contains(termLower) ||
+                            u.Email.ToLower().Contains(termLower) ||
+                            u.Department.ToLower().Contains(termLower) ||
+                            u.JobTitle.ToLower().Contains(termLower))
+                        : query.Where(u =>
+                            u.Name.ToLower().Contains(termLower) ||
+                            u.Department.ToLower().Contains(termLower) ||
+                            u.JobTitle.ToLower().Contains(termLower));
                 }
             }
 
@@ -94,7 +114,25 @@ public static class UsersEndpoints
                 query = query.Skip(effectiveOffset);
             }
 
-            var rows = await query.Take(effectiveLimit + 1).ToListAsync(cancellationToken);
+            var projectedQuery = includeEmail
+                ? query.Select(u => new UserDirectoryItemDto(
+                    u.Id,
+                    u.Name,
+                    u.Role,
+                    u.Department,
+                    u.JobTitle,
+                    u.AvatarColor,
+                    u.Email))
+                : query.Select(u => new UserDirectoryItemDto(
+                    u.Id,
+                    u.Name,
+                    u.Role,
+                    u.Department,
+                    u.JobTitle,
+                    u.AvatarColor,
+                    null));
+
+            var rows = await projectedQuery.Take(effectiveLimit + 1).ToListAsync(cancellationToken);
             var hasMore = rows.Count > effectiveLimit;
             var items = hasMore ? rows.GetRange(0, effectiveLimit) : rows;
 
@@ -103,7 +141,7 @@ public static class UsersEndpoints
         })
         .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetUsers")
-        .WithSummary("Returns bounded workspace User records with optional search, department, role filters, and pagination headers.");
+        .WithSummary("Returns bounded workspace UserDirectoryItemDto records (email included for admins/owners only) with optional filters and pagination headers.");
 
         group.MapGet("/me", async (
             ClaimsPrincipal principal,

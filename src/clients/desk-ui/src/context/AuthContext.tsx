@@ -36,7 +36,7 @@ import type {
   SignUpCredentials,
   UserProfileMetadata,
 } from '../types/auth';
-import type { User as WorkspaceUser } from '../types/deskBooking';
+import type { User as WorkspaceUser, UserDirectoryItem } from '../types/deskBooking';
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
@@ -55,7 +55,7 @@ function isSameWorkspaceProfile(a: WorkspaceUser, b: WorkspaceUser): boolean {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { users, currentUser } = useWorkspaceDataContext();
   const { upsertUser } = useWorkspaceActions();
-  const usersRef = useRef<WorkspaceUser[]>(users);
+  const usersRef = useRef<UserDirectoryItem[]>(users);
   usersRef.current = users;
   const syncSeqRef = useRef<number>(0);
 
@@ -78,7 +78,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const seq = ++syncSeqRef.current;
       const normalizedEmail = (fbUser.email || '').trim().toLowerCase();
       const existingMatch = usersRef.current.find(
-        u => u.email.trim().toLowerCase() === normalizedEmail
+        u => Boolean(u.email) && u.email!.trim().toLowerCase() === normalizedEmail
       );
 
       let remoteMe: WorkspaceUser | null = null;

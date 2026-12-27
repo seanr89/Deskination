@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   useWorkspaceActions,
   useWorkspaceAnalyticsContext,
@@ -52,7 +52,7 @@ export const BookDeskView: React.FC = () => {
     setSelectedSlot,
   } = useWorkspaceSelection();
   const { getDeskAvailability, getLocationOccupancy } = useWorkspaceAnalyticsContext();
-  const { refreshWorkspace } = useWorkspaceActions();
+  const { refreshWorkspace, ensureFloorLoaded } = useWorkspaceActions();
 
   const [viewMode, setViewMode] = useState<'map' | 'grid' | 'calendar'>('map');
   const [previousViewMode, setPreviousViewMode] = useState<'map' | 'grid'>('map');
@@ -81,6 +81,12 @@ export const BookDeskView: React.FC = () => {
   const currentFloor = currentLocation?.floors?.find(f => f.id === currentFloorId) || currentLocation?.floors?.[0];
   const activeLocationId = currentLocation?.id || currentLocationId;
   const activeFloorId = currentFloor?.id || currentFloorId;
+
+  useEffect(() => {
+    if ((viewMode === 'map' || isEditingLayout) && activeLocationId && activeFloorId) {
+      void ensureFloorLoaded(activeLocationId, activeFloorId);
+    }
+  }, [viewMode, isEditingLayout, activeLocationId, activeFloorId, ensureFloorLoaded]);
   const advanceBookingDaysLimit = currentLocation?.advanceBookingDaysLimit || 30;
   const todayIso = getTodayIsoDate();
 

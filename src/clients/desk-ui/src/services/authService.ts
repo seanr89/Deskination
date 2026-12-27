@@ -21,7 +21,7 @@ import type {
   SignUpCredentials,
   UserProfileMetadata,
 } from '../types/auth';
-import type { Role, User as WorkspaceUser } from '../types/deskBooking';
+import type { Role, User as WorkspaceUser, UserDirectoryItem } from '../types/deskBooking';
 import { isOwnerRole } from '../utils/roleUtils';
 
 const PROFILE_METADATA_STORAGE_KEY = 'deskination_auth_profile_meta_v1';
@@ -161,13 +161,13 @@ function formatNameFromEmail(email: string): string {
  */
 export function mapFirebaseUserToWorkspaceUser(
   firebaseUser: FirebaseUser,
-  existingUsers: WorkspaceUser[],
+  existingUsers: UserDirectoryItem[],
   tokenResult?: IdTokenResult | null,
   overrideMeta?: UserProfileMetadata
 ): WorkspaceUser {
   const normalizedEmail = (firebaseUser.email || '').trim().toLowerCase();
   const matchedWorkspaceUser = existingUsers.find(
-    u => u.email.trim().toLowerCase() === normalizedEmail
+    u => Boolean(u.email) && u.email!.trim().toLowerCase() === normalizedEmail
   );
 
   const storedMeta = getUserProfileMetadata(firebaseUser.uid, firebaseUser.email);
@@ -184,6 +184,10 @@ export function mapFirebaseUserToWorkspaceUser(
   if (matchedWorkspaceUser) {
     return {
       ...matchedWorkspaceUser,
+      email:
+        matchedWorkspaceUser.email ||
+        firebaseUser.email ||
+        `${firebaseUser.uid}@workspace.local`,
       name:
         overrideMeta?.displayName ||
         firebaseUser.displayName ||

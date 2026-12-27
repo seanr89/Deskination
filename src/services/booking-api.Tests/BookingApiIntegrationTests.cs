@@ -508,7 +508,7 @@ public sealed class BookingApiIntegrationTests
         Assert.Equal(0, occupancyRes.Booked);
         Assert.Equal(0, occupancyRes.Rate);
 
-        var colleaguesRes = await employeeClient.GetFromJsonAsync<List<Booking>>(
+        var colleaguesRes = await employeeClient.GetFromJsonAsync<List<ColleaguePresenceDto>>(
             $"/api/locations/loc-london/colleagues?date={testDate}",
             JsonOptions);
         Assert.NotNull(colleaguesRes);
@@ -518,11 +518,16 @@ public sealed class BookingApiIntegrationTests
         var todayUtc = BookingDomainRules.GetTodayUtcDateString();
         if (todayUtc != "2026-10-25")
         {
-            var defaultColleagues = await employeeClient.GetFromJsonAsync<List<Booking>>(
+            var seededOldBookingIds = DeskinationSeeder.InitialBookings
+                .Where(b => b.Date == "2026-10-25")
+                .Select(b => b.Id)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var defaultColleagues = await employeeClient.GetFromJsonAsync<List<ColleaguePresenceDto>>(
                 "/api/locations/loc-london/colleagues",
                 JsonOptions);
             Assert.NotNull(defaultColleagues);
-            Assert.DoesNotContain(defaultColleagues, b => b.Date == "2026-10-25");
+            Assert.DoesNotContain(defaultColleagues, c => seededOldBookingIds.Contains(c.Id));
 
             var defaultAvail = await employeeClient.GetFromJsonAsync<SlotAvailability>(
                 "/api/desks/desk-ldn-401/availability",
@@ -1152,11 +1157,11 @@ public sealed class BookingApiIntegrationTests
         Assert.NotEmpty(dualScreenDesks);
         Assert.All(dualScreenDesks, d => Assert.Equal(DeskType.DualScreen, d.DeskType));
 
-        var usersSnake = await client.GetFromJsonAsync<List<User>>(
+        var usersSnake = await client.GetFromJsonAsync<List<UserDirectoryItemDto>>(
             "/api/users?role=admin",
             JsonOptions);
         Assert.NotNull(usersSnake);
-        Assert.Contains(usersSnake, u => u.Email == "elena.rostova@acme-corp.internal");
+        Assert.Contains(usersSnake, u => u.Id == "usr-admin-elena" && u.Email is null);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/bookings?status=not_valid")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/desks?deskType=not_valid")).StatusCode);

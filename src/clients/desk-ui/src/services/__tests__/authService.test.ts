@@ -306,6 +306,29 @@ describe('authService', () => {
       expect(mapped.role).toBe('employee');
     });
 
+    it('ignores directory entries without email when matching Firebase user by email', () => {
+      const fbUser = createMockFirebaseUser({
+        uid: 'new-emp-99',
+        email: 'alex.new@acme-corp.internal',
+        displayName: 'Alex New',
+      });
+
+      const mapped = mapFirebaseUserToWorkspaceUser(fbUser, [
+        {
+          id: 'usr-no-email',
+          name: 'Hidden Email Colleague',
+          role: 'employee',
+          department: 'Platform',
+          jobTitle: 'Engineer',
+          avatarColor: 'bg-slate-600',
+        },
+      ]);
+
+      expect(mapped.id).toBe('usr-new-emp-99');
+      expect(mapped.email).toBe('alex.new@acme-corp.internal');
+      expect(mapped.role).toBe('employee');
+    });
+
     it('applies stored profile metadata and gives overrideMeta precedence', () => {
       const fbUser = createMockFirebaseUser({
         uid: 'uid-meta-1',
