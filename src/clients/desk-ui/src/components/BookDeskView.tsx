@@ -5,7 +5,8 @@ import {
   useWorkspaceDataContext,
   useWorkspaceSelection,
 } from '../context/DeskBookingContext';
-import { Desk, SlotType, DeskType, Floor, DeskAllocationType } from '../types/deskBooking';
+import { Desk, SlotType, DeskType, Floor, DeskAllocationType, Booking } from '../types/deskBooking';
+import { indexActiveBookingsForDateByDesk } from '../utils/bookingIndex';
 import { getTodayIsoDate, formatIsoDate } from '../utils/dateUtils';
 import { hasAdminAccess } from '../utils/roleUtils';
 import { SEARCH_DEBOUNCE_MS } from '../utils/searchUtils';
@@ -80,14 +81,15 @@ export const BookDeskView: React.FC = () => {
   const currentFloor = currentLocation?.floors?.find(f => f.id === currentFloorId) || currentLocation?.floors?.[0];
   const activeLocationId = currentLocation?.id || currentLocationId;
   const activeFloorId = currentFloor?.id || currentFloorId;
+  const advanceBookingDaysLimit = currentLocation?.advanceBookingDaysLimit || 30;
+  const todayIso = getTodayIsoDate();
 
   // Advance days range generator (based on location's advanceBookingDaysLimit, e.g. 30 days)
   const advanceDates = useMemo(() => {
     const dates = [];
-    const base = new Date(`${getTodayIsoDate()}T00:00:00`); // Baseline today
-    const limit = currentLocation?.advanceBookingDaysLimit || 30;
+    const base = new Date(`${todayIso}T00:00:00`);
 
-    for (let i = 0; i < limit; i++) {
+    for (let i = 0; i < advanceBookingDaysLimit; i++) {
       const d = new Date(base);
       d.setDate(base.getDate() + i);
       const iso = formatIsoDate(d);
@@ -97,7 +99,12 @@ export const BookDeskView: React.FC = () => {
       dates.push({ iso, dayName, dayNum, isWeekend });
     }
     return dates;
-  }, [currentLocation]);
+  }, [advanceBookingDaysLimit, todayIso]);
+
+  const activeBookingsByDesk = useMemo(
+    () => indexActiveBookingsForDateByDesk(bookings, selectedDate),
+    [bookings, selectedDate]
+  );
 
   // Desks filtered for this floor and search filters
   const floorDesks = useMemo(
@@ -319,7 +326,7 @@ export const BookDeskView: React.FC = () => {
           <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-thin">
             {advanceDates.map(item => {
               const isSelected = selectedDate === item.iso;
-              const isToday = item.iso === getTodayIsoDate();
+              const isToday = item.iso === todayIso;
               const dayOccupancy = getLocationOccupancy(activeLocationId, item.iso);
 
               return (
@@ -639,22 +646,25 @@ export const BookDeskView: React.FC = () => {
                 selectedSlot === 'afternoon' ? avail.afternoon :
                 avail.full_day;
 
-              // Check if booked or requested by current user
-              const userActiveBooking = bookings.find(
-                b => b.deskId === desk.id && b.date === selectedDate && b.userId === currentUser.id && 
-                (b.status === 'confirmed' || b.status === 'checked_in')
-              );
+              const deskBookings = activeBookingsByDesk.get(desk.id);
+              let userActiveBooking: Booking | undefined;
+              let userPendingRequest: Booking | undefined;
+              let otherBooking: Booking | undefined;
 
-              const userPendingRequest = bookings.find(
-                b => b.deskId === desk.id && b.date === selectedDate && b.userId === currentUser.id && 
-                b.status === 'pending_approval'
-              );
-
-              // Check who booked if not user
-              const otherBooking = bookings.find(
-                b => b.deskId === desk.id && b.date === selectedDate && b.userId !== currentUser.id && 
-                (b.status === 'confirmed' || b.status === 'checked_in')
-              );
+              if (deskBookings) {
+                for (const b of deskBookings) {
+                  const isConfirmedOrCheckedIn = b.status === 'confirmed' || b.status === 'checked_in';
+                  if (b.userId === currentUser.id) {
+                    if (isConfirmedOrCheckedIn && !userActiveBooking) {
+                      userActiveBooking = b;
+                    } else if (b.status === 'pending_approval' && !userPendingRequest) {
+                      userPendingRequest = b;
+                    }
+                  } else if (isConfirmedOrCheckedIn && !otherBooking) {
+                    otherBooking = b;
+                  }
+                }
+              }
 
               const isDesignated = desk.allocationType === 'designated';
               const isDesignatedToMe = isDesignated && (

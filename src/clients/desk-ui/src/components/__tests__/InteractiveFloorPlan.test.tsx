@@ -266,4 +266,52 @@ describe('InteractiveFloorPlan', () => {
     expect(html).not.toContain('Coffee Bar &amp; Nook');
     expect(html).not.toContain('Edit Floor Map');
   });
+
+  it('indexes bookings in a single pass and isolates hover state inside DeskNode/FloorPlanDeskLayer', () => {
+    const floor: Floor = {
+      id: 'flr-4',
+      locationId: 'loc-london',
+      name: 'Level 4 - Engineering',
+      level: 4,
+      zones: [],
+      elements: [],
+    };
+    const desks = Array.from({ length: 10 }, (_, i) =>
+      makeDesk({ id: `d-${i}`, code: `LDN-${400 + i}` })
+    );
+    const bookings: Booking[] = [
+      makeBooking({ id: 'b-1', deskId: 'd-0', status: 'confirmed' }),
+      makeBooking({ id: 'b-cancelled', deskId: 'd-1', status: 'cancelled' }),
+    ];
+
+    const filterSpy = vi.spyOn(bookings, 'filter');
+    const findSpy = vi.spyOn(bookings, 'find');
+
+    mockedUseDeskBooking.mockReturnValue(
+      createDeskContextMock({
+        desks,
+        bookings,
+        getDeskAvailability: vi.fn((deskId: string) => ({
+          morning: deskId !== 'd-0',
+          afternoon: deskId !== 'd-0',
+          full_day: deskId !== 'd-0',
+        })),
+      })
+    );
+
+    const html = renderToStaticMarkup(
+      <InteractiveFloorPlan
+        floor={floor}
+        desks={desks}
+        selectedDate="2026-11-15"
+        selectedSlot="full_day"
+        onSelectDesk={vi.fn()}
+      />
+    );
+
+    expect(filterSpy).not.toHaveBeenCalled();
+    expect(findSpy).not.toHaveBeenCalled();
+    expect(html).toContain('Available (9)');
+    expect(html).toContain('Occupied (1)');
+  });
 });

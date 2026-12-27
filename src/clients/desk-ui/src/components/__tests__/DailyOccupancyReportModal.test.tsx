@@ -120,6 +120,31 @@ describe('DailyOccupancyReportModal', () => {
     expect(html).toBe('');
   });
 
+  it('calls hooks unconditionally when isOpen is false and when toggled to true (Rules of Hooks)', () => {
+    const closedHtml = renderToStaticMarkup(
+      <DailyOccupancyReportModal
+        isOpen={false}
+        onClose={vi.fn()}
+        locations={[londonLocation, belfastLocation]}
+        desks={desks}
+        bookings={bookings}
+      />
+    );
+    expect(closedHtml).toBe('');
+
+    const openHtml = renderToStaticMarkup(
+      <DailyOccupancyReportModal
+        isOpen={true}
+        onClose={vi.fn()}
+        locations={[londonLocation, belfastLocation]}
+        desks={desks}
+        bookings={bookings}
+        initialLocationId="loc-london"
+      />
+    );
+    expect(openHtml).toContain('Export Daily Desk Occupancy &amp; Attendance Report');
+  });
+
   it('renders modal header, location filters, date range inputs & presets, CSV format cards, preview metrics, and download button when isOpen is true', () => {
     const html = renderToStaticMarkup(
       <DailyOccupancyReportModal

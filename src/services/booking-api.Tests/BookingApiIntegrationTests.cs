@@ -2123,4 +2123,159 @@ public sealed class BookingApiIntegrationTests
         Assert.True(await verifyDb.Bookings.AnyAsync(b => b.Id == customBookingId));
         Assert.Equal(DeskinationSeeder.InitialLocations.Count, await verifyDb.Locations.CountAsync());
     }
+
+    [Fact]
+    public async Task GetDailyOccupancyReport_EnforcesAdminPolicyValidatesRangeAndAggregatesAcrossHistory()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var employeeClient = factory.CreateAuthenticatedClient(
+            email: "sarah.chen@acme-corp.internal",
+            role: "employee");
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        // 1. Seed a historical booking >90 days in the past (outside default client hydration window)
+        var oldDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-120).ToString("yyyy-MM-dd");
+        var nextDay = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-119).ToString("yyyy-MM-dd");
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            db.Bookings.AddRange(
+                new Booking(
+                    Id: "bkg-old-active-1",
+                    DeskId: "desk-ldn-401",
+                    DeskCode: "LDN-401",
+                    DeskName: "Desk 401",
+                    LocationId: "loc-london",
+                    LocationName: "London HQ",
+                    FloorId: "flr-ldn-4",
+                    FloorName: "Level 4",
+                    UserId: "usr-sarah",
+                    UserName: "Sarah Chen",
+                    UserEmail: "sarah.chen@acme-corp.internal",
+                    UserDepartment: "Engineering",
+                    Date: oldDate,
+                    Slot: SlotType.Morning,
+                    Status: BookingStatus.CheckedIn,
+                    CreatedAt: $"{oldDate}T08:00:00.000Z"),
+                new Booking(
+                    Id: "bkg-old-cancel-1",
+                    DeskId: "desk-ldn-402",
+                    DeskCode: "LDN-402",
+                    DeskName: "Desk 402",
+                    LocationId: "loc-london",
+                    LocationName: "London HQ",
+                    FloorId: "flr-ldn-4",
+                    FloorName: "Level 4",
+                    UserId: "usr-admin-elena",
+                    UserName: "Elena Rostova",
+                    UserEmail: "elena.rostova@acme-corp.internal",
+                    UserDepartment: "Workplace",
+                    Date: oldDate,
+                    Slot: SlotType.Afternoon,
+                    Status: BookingStatus.Cancelled,
+                    CreatedAt: $"{oldDate}T08:30:00.000Z"),
+                new Booking(
+                    Id: "bkg-old-bfs-1",
+                    DeskId: "desk-bfs-201",
+                    DeskCode: "BFS-201",
+                    DeskName: "Desk 201",
+                    LocationId: "loc-belfast",
+                    LocationName: "Belfast Hub",
+                    FloorId: "flr-bfs-2",
+                    FloorName: "Level 2",
+                    UserId: "usr-sarah",
+                    UserName: "Sarah Chen",
+                    UserEmail: "sarah.chen@acme-corp.internal",
+                    UserDepartment: "Engineering",
+                    Date: nextDay,
+                    Slot: SlotType.FullDay,
+                    Status: BookingStatus.Confirmed,
+                    CreatedAt: $"{nextDay}T08:00:00.000Z"));
+            await db.SaveChangesAsync();
+        }
+
+        // 2. Employee is forbidden (AdminOnly policy)
+        var employeeRes = await employeeClient.GetAsync(
+            $"/api/locations/occupancy/report?startDate={oldDate}&endDate={nextDay}&locationId=loc-london");
+        Assert.Equal(HttpStatusCode.Forbidden, employeeRes.StatusCode);
+
+        // 3. Single-location report captures historical booking & cancellation accurately
+        var londonReport = await adminClient.GetFromJsonAsync<DailyOccupancyReportResponse>(
+            $"/api/locations/occupancy/report?startDate={oldDate}&endDate={nextDay}&locationId=loc-london",
+            JsonOptions);
+        Assert.NotNull(londonReport);
+        Assert.Equal(2, londonReport.Rows.Count);
+        var day1 = londonReport.Rows.Single(r => r.Date == oldDate);
+        Assert.Equal(1, day1.BookedDesksCount);
+        Assert.Equal(1, day1.MorningCount);
+        Assert.Equal(1, day1.CheckedInCount);
+        Assert.Equal(1, day1.CancellationsCount);
+        Assert.Equal("Sarah Chen", day1.AttendeeNames);
+        Assert.Equal(1, londonReport.TotalBookings);
+        Assert.Equal(1, londonReport.UniqueEmployees);
+        Assert.Equal(1, londonReport.TotalCancellations);
+
+        // 4. All-locations report aggregates across London & Belfast (deduplicating uniqueEmployees)
+        var allReport = await adminClient.GetFromJsonAsync<DailyOccupancyReportResponse>(
+            $"/api/locations/occupancy/report?startDate={oldDate}&endDate={nextDay}",
+            JsonOptions);
+        Assert.NotNull(allReport);
+        Assert.Equal(2 * DeskinationSeeder.InitialLocations.Count, allReport.Rows.Count);
+        Assert.Equal(2, allReport.TotalBookings);
+        Assert.Equal(1, allReport.UniqueEmployees);
+        Assert.Equal(1, allReport.TotalCancellations);
+
+        // 5. Validation failures return 400 BadRequest
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (await adminClient.GetAsync("/api/locations/occupancy/report?startDate=invalid&endDate=2026-12-01")).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (await adminClient.GetAsync("/api/locations/occupancy/report?startDate=2026-12-10&endDate=2026-12-01")).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (await adminClient.GetAsync("/api/locations/occupancy/report?startDate=2026-01-01&endDate=2026-06-01")).StatusCode);
+    }
+
+    [Fact]
+    public async Task GetDesks_RequiresApprovalFilter_IncludesRequiresApprovalFlagTrue()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+
+        const string flaggedDeskId = "desk-flagged-approval";
+        var createRes = await adminClient.PostAsJsonAsync(
+            "/api/desks",
+            new CreateDeskRequest(
+                Code: "LDN-998",
+                Name: "Flagged Unreserved Desk",
+                LocationId: "loc-london",
+                FloorId: "flr-ldn-4",
+                ZoneId: "zn-ldn-focus",
+                DeskType: DeskType.Standard,
+                AllocationType: DeskAllocationType.Unreserved,
+                DesignatedUserId: null,
+                DesignatedUserName: null,
+                DesignatedDepartment: null,
+                RequiresApproval: true,
+                Equipment: ["Monitor"],
+                Status: DeskStatus.Active,
+                Position: new DeskPosition(50, 50),
+                Id: flaggedDeskId),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+
+        var desks = await adminClient.GetFromJsonAsync<List<Desk>>(
+            "/api/desks?locationId=loc-london&allocationType=requires_approval&limit=500",
+            JsonOptions);
+        Assert.NotNull(desks);
+        Assert.Contains(desks, d => d.Id == flaggedDeskId);
+        Assert.All(desks, d =>
+            Assert.True(d.AllocationType == DeskAllocationType.RequiresApproval || d.RequiresApproval == true));
+    }
 }

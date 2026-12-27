@@ -211,9 +211,17 @@ describe('AdminConsole', () => {
     expect(html).not.toContain('Load more bookings');
   });
 
-  it('renders pagination summary and Load more bookings button when bookingsHasMore is true', () => {
+  it('renders bounded pagination controls and limits rendered rows to 25 per page', () => {
+    const manyBookings: Booking[] = Array.from({ length: 40 }, (_, i) => ({
+      ...confirmedBooking,
+      id: `bkg-${i + 1}`,
+      userName: `Employee ${i + 1}`,
+      deskCode: `LDN-${400 + i}`,
+    }));
+
     mockedUseDeskBooking.mockReturnValue(
       createDeskContextMock({
+        bookings: manyBookings,
         bookingsTotalCount: 750,
         bookingsHasMore: true,
         isLoadingMoreBookings: false,
@@ -223,7 +231,14 @@ describe('AdminConsole', () => {
     const html = renderToStaticMarkup(<AdminConsole />);
 
     expect(html).toContain('Showing ');
+    expect(html).toContain('1–25');
     expect(html).toContain('750');
-    expect(html).toContain('Load more bookings');
+    expect(html).toContain('Page 1 of 30');
+    expect(html).toContain('Previous');
+    expect(html).toContain('Next');
+    expect(html).not.toContain('Load more bookings');
+    expect(html).toContain('Employee 1');
+    expect(html).toContain('Employee 25');
+    expect(html).not.toContain('Employee 26');
   });
 });

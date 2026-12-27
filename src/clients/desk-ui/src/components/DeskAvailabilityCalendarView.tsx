@@ -1,10 +1,10 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
-  useWorkspaceAnalyticsContext,
   useWorkspaceDataContext,
   useWorkspaceSelection,
 } from '../context/DeskBookingContext';
-import { Location, Desk, SlotType, Booking } from '../types/deskBooking';
+import { Location, SlotType, Booking } from '../types/deskBooking';
+import { indexActiveBookingsByDateForLocation } from '../utils/bookingIndex';
 import { getTodayIsoDate, formatIsoDate } from '../utils/dateUtils';
 import { 
   Calendar as CalendarIcon, 
@@ -38,8 +38,8 @@ export const DeskAvailabilityCalendarView: React.FC<DeskAvailabilityCalendarView
   onSelectDateAndSwitchToGrid
 }) => {
   const { desks, bookings, currentUser } = useWorkspaceDataContext();
-  const { selectedDate, setSelectedDate, selectedSlot, setSelectedSlot } = useWorkspaceSelection();
-  const { getDeskAvailability } = useWorkspaceAnalyticsContext();
+  const { selectedDate, setSelectedDate } = useWorkspaceSelection();
+  const todayIso = getTodayIsoDate();
 
   // Mode: monthly calendar grid vs weekly detailed columns
   const [calendarMode, setCalendarMode] = useState<'month' | 'week'>('month');
@@ -59,84 +59,101 @@ export const DeskAvailabilityCalendarView: React.FC<DeskAvailabilityCalendarView
 
   const totalDesks = locationDesks.length || 1;
 
-  // Helper to compute occupancy and metrics for any ISO date string
-  const getDateMetrics = (dateIso: string) => {
-    const dayBookings = bookings.filter(
-      b => b.locationId === location.id && 
-           b.date === dateIso && 
-           b.status !== 'cancelled' && 
-           b.status !== 'rejected'
-    );
+  // Pre-index active bookings for this location by ISO date for O(1) cell lookups
+  const bookingsByDate = useMemo(
+    () => indexActiveBookingsByDateForLocation(bookings, location.id),
+    [bookings, location.id]
+  );
 
-    // Current user booking on this date
-    const userBooking = dayBookings.find(
-      b => b.userId === currentUser.id && (b.status === 'confirmed' || b.status === 'checked_in')
-    );
-    const userPending = dayBookings.find(
-      b => b.userId === currentUser.id && b.status === 'pending_approval'
-    );
+  // Helper to compute occupancy and metrics for any ISO date string in a single pass
+  const getDateMetrics = useCallback(
+    (dateIso: string) => {
+      const dayBookings = bookingsByDate.get(dateIso) ?? [];
 
-    // Slot-specific occupancy
-    const morningBookings = dayBookings.filter(b => b.slot === 'morning' || b.slot === 'full_day');
-    const afternoonBookings = dayBookings.filter(b => b.slot === 'afternoon' || b.slot === 'full_day');
-    const fullDayBookings = dayBookings.filter(b => b.slot === 'full_day');
+      let userBooking: Booking | undefined;
+      let userPending: Booking | undefined;
+      const colleagues: Booking[] = [];
+      const morningDesks = new Set<string>();
+      const afternoonDesks = new Set<string>();
+      const fullDayDesks = new Set<string>();
+      const uniqueDesks = new Set<string>();
 
-    const morningOccupiedDesks = new Set(morningBookings.map(b => b.deskId)).size;
-    const afternoonOccupiedDesks = new Set(afternoonBookings.map(b => b.deskId)).size;
-    const fullDayOccupiedDesks = new Set(fullDayBookings.map(b => b.deskId)).size;
+      for (const b of dayBookings) {
+        uniqueDesks.add(b.deskId);
 
-    // Overall unique desks reserved
-    const uniqueBookedDesks = new Set(dayBookings.map(b => b.deskId)).size;
+        if (b.slot === 'morning') {
+          morningDesks.add(b.deskId);
+        } else if (b.slot === 'afternoon') {
+          afternoonDesks.add(b.deskId);
+        } else if (b.slot === 'full_day') {
+          morningDesks.add(b.deskId);
+          afternoonDesks.add(b.deskId);
+          fullDayDesks.add(b.deskId);
+        }
 
-    // Active occupancy based on slot filter
-    let occupiedForFilter = uniqueBookedDesks;
-    if (trendSlotFilter === 'morning') occupiedForFilter = morningOccupiedDesks;
-    else if (trendSlotFilter === 'afternoon') occupiedForFilter = afternoonOccupiedDesks;
-    else if (trendSlotFilter === 'full_day') occupiedForFilter = fullDayOccupiedDesks;
+        if (b.userId === currentUser.id) {
+          if ((b.status === 'confirmed' || b.status === 'checked_in') && !userBooking) {
+            userBooking = b;
+          } else if (b.status === 'pending_approval' && !userPending) {
+            userPending = b;
+          }
+        } else {
+          colleagues.push(b);
+        }
+      }
 
-    const rate = Math.round((occupiedForFilter / totalDesks) * 100);
-    const available = Math.max(0, totalDesks - occupiedForFilter);
+      const morningOccupiedDesks = morningDesks.size;
+      const afternoonOccupiedDesks = afternoonDesks.size;
+      const fullDayOccupiedDesks = fullDayDesks.size;
 
-    // Colleagues in office
-    const colleagues = dayBookings.filter(b => b.userId !== currentUser.id);
+      // Active occupancy based on slot filter
+      let occupiedForFilter = uniqueDesks.size;
+      if (trendSlotFilter === 'morning') occupiedForFilter = morningOccupiedDesks;
+      else if (trendSlotFilter === 'afternoon') occupiedForFilter = afternoonOccupiedDesks;
+      else if (trendSlotFilter === 'full_day') occupiedForFilter = fullDayOccupiedDesks;
 
-    // Check if weekend
-    const d = new Date(`${dateIso}T00:00:00`);
-    const dayOfWeek = d.getDay();
-    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+      const rate = Math.round((occupiedForFilter / totalDesks) * 100);
+      const available = Math.max(0, totalDesks - occupiedForFilter);
 
-    // Trend category tier
-    let tier: 'low' | 'moderate' | 'high' | 'weekend' = 'low';
-    if (isWeekend) {
-      tier = 'weekend';
-    } else if (rate >= 75) {
-      tier = 'high';
-    } else if (rate >= 40) {
-      tier = 'moderate';
-    } else {
-      tier = 'low';
-    }
+      // Check if weekend
+      const d = new Date(`${dateIso}T00:00:00`);
+      const dayOfWeek = d.getDay();
+      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
 
-    return {
-      dateIso,
-      dayBookings,
-      userBooking,
-      userPending,
-      totalDesks,
-      occupiedCount: occupiedForFilter,
-      availableCount: available,
-      occupancyRate: rate,
-      morningOccupiedDesks,
-      morningAvailable: Math.max(0, totalDesks - morningOccupiedDesks),
-      afternoonOccupiedDesks,
-      afternoonAvailable: Math.max(0, totalDesks - afternoonOccupiedDesks),
-      fullDayOccupiedDesks,
-      fullDayAvailable: Math.max(0, totalDesks - fullDayOccupiedDesks),
-      colleagues,
-      isWeekend,
-      tier
-    };
-  };
+      // Trend category tier
+      let tier: 'low' | 'moderate' | 'high' | 'weekend' = 'low';
+      if (isWeekend) {
+        tier = 'weekend';
+      } else if (rate >= 75) {
+        tier = 'high';
+      } else if (rate >= 40) {
+        tier = 'moderate';
+      } else {
+        tier = 'low';
+      }
+
+      return {
+        dateIso,
+        dayBookings,
+        userBooking,
+        userPending,
+        totalDesks,
+        occupiedCount: occupiedForFilter,
+        availableCount: available,
+        occupancyRate: rate,
+        morningOccupiedDesks,
+        morningAvailable: Math.max(0, totalDesks - morningOccupiedDesks),
+        afternoonOccupiedDesks,
+        afternoonAvailable: Math.max(0, totalDesks - afternoonOccupiedDesks),
+        fullDayOccupiedDesks,
+        fullDayAvailable: Math.max(0, totalDesks - fullDayOccupiedDesks),
+        colleagues,
+        isWeekend,
+        tier,
+      };
+    },
+    [bookingsByDate, currentUser.id, totalDesks, trendSlotFilter]
+  );
 
   // ----------------------------------------------------
   // Monthly Calendar Grid Generator
@@ -199,7 +216,7 @@ export const DeskAvailabilityCalendarView: React.FC<DeskAvailabilityCalendarView
       monthName,
       days
     };
-  }, [viewDate, location.id, desks, bookings, trendSlotFilter, currentUser.id]);
+  }, [viewDate, getDateMetrics]);
 
   // ----------------------------------------------------
   // Weekly View Generator (7 days starting Monday)
@@ -233,7 +250,7 @@ export const DeskAvailabilityCalendarView: React.FC<DeskAvailabilityCalendarView
       rangeLabel,
       days
     };
-  }, [viewDate, location.id, desks, bookings, trendSlotFilter, currentUser.id]);
+  }, [viewDate, getDateMetrics]);
 
   // Overall statistics for the displayed period
   const periodStats = useMemo(() => {
@@ -281,7 +298,7 @@ export const DeskAvailabilityCalendarView: React.FC<DeskAvailabilityCalendarView
   // Active selected day metrics
   const activeSelectedMetrics = useMemo(() => {
     return getDateMetrics(selectedDate);
-  }, [selectedDate, location.id, desks, bookings, trendSlotFilter, currentUser.id]);
+  }, [selectedDate, getDateMetrics]);
 
   // Navigation handlers
   const handlePrev = () => {
@@ -522,7 +539,7 @@ export const DeskAvailabilityCalendarView: React.FC<DeskAvailabilityCalendarView
 
             {monthData.days.map((item, index) => {
               const isSelected = selectedDate === item.iso;
-              const isToday = item.iso === getTodayIsoDate();
+              const isToday = item.iso === todayIso;
               const { metrics } = item;
 
               let tileBg = 'bg-white border-slate-200 hover:border-slate-300';
@@ -642,7 +659,7 @@ export const DeskAvailabilityCalendarView: React.FC<DeskAvailabilityCalendarView
         <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
           {weekData.days.map(col => {
             const isSelected = selectedDate === col.iso;
-            const isToday = col.iso === getTodayIsoDate();
+            const isToday = col.iso === todayIso;
             const { metrics } = col;
 
             return (

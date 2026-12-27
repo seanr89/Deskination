@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   useWorkspaceActions,
   useWorkspaceAnalyticsContext,
   useWorkspaceDataContext,
   useWorkspaceSelection,
 } from '../context/DeskBookingContext';
-import { Booking, SlotType, Desk } from '../types/deskBooking';
+import { Booking, SlotType, Desk, Role, SlotAvailability } from '../types/deskBooking';
+import { indexLocationsById } from '../utils/bookingIndex';
 import { downloadCalendarEvent } from '../utils/calendarExport';
 import { getTodayIsoDate, formatIsoDate } from '../utils/dateUtils';
 import { hasAdminAccess } from '../utils/roleUtils';
@@ -36,6 +37,70 @@ import {
 
 interface EmployeeDashboardProps {
   onNavigateToBooking: () => void;
+}
+
+function findRecommendedDesk(
+  locDesks: readonly Desk[],
+  targetDate: string,
+  slot: SlotType,
+  favoriteDeskCode: string | undefined,
+  currentUserId: string,
+  currentUserRole: Role,
+  getDeskAvailability: (deskId: string, date: string) => SlotAvailability
+): { desk: Desk; reason: string } | null {
+  if (locDesks.length === 0) return null;
+  const isAdmin = hasAdminAccess(currentUserRole);
+
+  const isSlotOpen = (avail: SlotAvailability) =>
+    slot === 'full_day' ? avail.full_day : slot === 'morning' ? avail.morning : avail.afternoon;
+
+  // 1. Check if user's favorite desk is available
+  if (favoriteDeskCode) {
+    const favDesk = locDesks.find(d => d.code === favoriteDeskCode);
+    if (favDesk) {
+      const avail = getDeskAvailability(favDesk.id, targetDate);
+      const canBook =
+        (!avail.isDesignatedToOther || isAdmin) &&
+        (!avail.requiresApproval || isAdmin || favDesk.designatedUserId === currentUserId);
+      if (isSlotOpen(avail) && canBook) {
+        return { desk: favDesk, reason: 'Your Favorite Station' };
+      }
+    }
+  }
+
+  // 2. Desk designated to current user
+  const userDesk = locDesks.find(d => d.designatedUserId === currentUserId);
+  if (userDesk) {
+    const avail = getDeskAvailability(userDesk.id, targetDate);
+    if (isSlotOpen(avail)) {
+      return { desk: userDesk, reason: 'Your Designated Station' };
+    }
+  }
+
+  // 3. Unreserved hot desk that does not require approval (fallback: any open desk)
+  let fallbackDesk: Desk | null = null;
+  for (const d of locDesks) {
+    const avail = getDeskAvailability(d.id, targetDate);
+    if (!isSlotOpen(avail) || avail.isDesignatedToOther) continue;
+
+    const isUnreserved =
+      (!d.allocationType || d.allocationType === 'unreserved') &&
+      !d.requiresApproval &&
+      !d.designatedUserId;
+
+    if (isUnreserved) {
+      return {
+        desk: d,
+        reason: d.deskType === 'standing' ? 'Standing Hot Desk' : 'Available Hot Desk',
+      };
+    }
+
+    if (!fallbackDesk && !avail.requiresApproval) {
+      fallbackDesk = d;
+    }
+  }
+
+  return fallbackDesk ? { desk: fallbackDesk, reason: 'Optimal Available Desk' } : null;
 }
 
 export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ onNavigateToBooking }) => {
@@ -89,131 +154,162 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ onNavigate
 
   // Compute personal metrics
   const stats = getUserStats(currentUser.id);
+  const favoriteDeskCode = stats.mostCommonDesk?.deskCode;
 
-  // Filter bookings for current user
-  const userBookings = bookings.filter(b => b.userId === currentUser.id);
-
-  // Pending approval requests
-  const pendingRequests = userBookings
-    .filter(b => b.status === 'pending_approval')
-    .sort((a, b) => a.date.localeCompare(b.date));
-
-  // Upcoming confirmed/checked-in bookings
+  // Date context derived once per calendar day (computed during render so tests/fake timers apply)
   const todayIso = getTodayIsoDate();
-  const todayDateObj = new Date(`${todayIso}T00:00:00`);
-  const tomorrowDateObj = new Date(todayDateObj);
-  tomorrowDateObj.setDate(todayDateObj.getDate() + 1);
-  const tomorrowIso = formatIsoDate(tomorrowDateObj);
-  const todayDisplayLabel = todayDateObj.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-  const tomorrowDisplayLabel = tomorrowDateObj.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-  
-  const upcomingBookings = userBookings
-    .filter(b => b.date >= todayIso && (b.status === 'confirmed' || b.status === 'checked_in'))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const { tomorrowIso, todayDisplayLabel, tomorrowDisplayLabel } = useMemo(() => {
+    const todayDateObj = new Date(`${todayIso}T00:00:00`);
+    const tomorrowDateObj = new Date(todayDateObj);
+    tomorrowDateObj.setDate(todayDateObj.getDate() + 1);
+    return {
+      tomorrowIso: formatIsoDate(tomorrowDateObj),
+      todayDisplayLabel: todayDateObj.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+      }),
+      tomorrowDisplayLabel: tomorrowDateObj.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+      }),
+    };
+  }, [todayIso]);
 
-  // Past / history bookings
-  const pastBookings = userBookings
-    .filter(b => b.date < todayIso || b.status === 'cancelled' || b.status === 'rejected')
-    .sort((a, b) => b.date.localeCompare(a.date));
+  // Single-pass user booking partitions
+  const {
+    pendingRequests,
+    upcomingBookings,
+    pastBookings,
+    todayBooking,
+    tomorrowBooking,
+  } = useMemo(() => {
+    const pending: Booking[] = [];
+    const upcoming: Booking[] = [];
+    const past: Booking[] = [];
+    let today: Booking | undefined;
+    let tomorrow: Booking | undefined;
 
-  const filteredHistory = pastBookings.filter(b => {
-    if (historyFilter === 'completed') return b.status === 'checked_in' || (b.status === 'confirmed' && b.date < todayIso);
-    if (historyFilter === 'cancelled') return b.status === 'cancelled';
-    if (historyFilter === 'rejected') return b.status === 'rejected';
-    return true;
-  });
+    for (const b of bookings) {
+      if (b.userId !== currentUser.id) continue;
 
-  // Current office status
-  const currentLoc = locations.find(l => l.id === currentLocationId) || locations[0];
-  const preferredLoc = locations.find(l => l.id === preferredLocId) || currentLoc;
+      if (b.status !== 'cancelled' && b.status !== 'rejected') {
+        if (b.date === todayIso && !today) {
+          today = b;
+        } else if (b.date === tomorrowIso && !tomorrow) {
+          tomorrow = b;
+        }
+      }
+
+      if (b.status === 'pending_approval') {
+        pending.push(b);
+      } else if (
+        b.date >= todayIso &&
+        (b.status === 'confirmed' || b.status === 'checked_in')
+      ) {
+        upcoming.push(b);
+      }
+
+      if (b.date < todayIso || b.status === 'cancelled' || b.status === 'rejected') {
+        past.push(b);
+      }
+    }
+
+    pending.sort((a, b) => a.date.localeCompare(b.date));
+    upcoming.sort((a, b) => a.date.localeCompare(b.date));
+    past.sort((a, b) => b.date.localeCompare(a.date));
+
+    return {
+      pendingRequests: pending,
+      upcomingBookings: upcoming,
+      pastBookings: past,
+      todayBooking: today,
+      tomorrowBooking: tomorrow,
+    };
+  }, [bookings, currentUser.id, todayIso, tomorrowIso]);
+
+  const filteredHistory = useMemo(() => {
+    return pastBookings.filter(b => {
+      if (historyFilter === 'completed') {
+        return b.status === 'checked_in' || (b.status === 'confirmed' && b.date < todayIso);
+      }
+      if (historyFilter === 'cancelled') return b.status === 'cancelled';
+      if (historyFilter === 'rejected') return b.status === 'rejected';
+      return true;
+    });
+  }, [pastBookings, historyFilter, todayIso]);
+
+  // Current office status via O(1) lookup
+  const locationsById = useMemo(() => indexLocationsById(locations), [locations]);
+  const currentLoc = locationsById.get(currentLocationId) || locations[0];
+  const preferredLoc = locationsById.get(preferredLocId) || currentLoc;
   const occupancy = getLocationOccupancy(currentLocationId, todayIso);
   const colleaguesToday = getColleaguesInOfficeToday(currentLocationId, todayIso);
 
-  // Check if current user already has active booking for Today or Tomorrow
-  const todayBooking = bookings.find(b => 
-    b.userId === currentUser.id && 
-    b.date === todayIso && 
-    b.status !== 'cancelled' && 
-    b.status !== 'rejected'
+  const activePreferredDesks = useMemo(
+    () => desks.filter(d => d.locationId === preferredLocId && d.status === 'active'),
+    [desks, preferredLocId]
   );
 
-  const tomorrowBooking = bookings.find(b => 
-    b.userId === currentUser.id && 
-    b.date === tomorrowIso && 
-    b.status !== 'cancelled' && 
-    b.status !== 'rejected'
-  );
-
-  // Intelligent Desk Recommendation Finder for Quick Booking
-  const getRecommendedDesk = (targetDate: string, slot: SlotType, targetLocationId: string) => {
-    const locDesks = desks.filter(d => d.locationId === targetLocationId && d.status === 'active');
-    if (locDesks.length === 0) return null;
-
-    // 1. Check if user's favorite desk is available
-    if (stats.mostCommonDesk) {
-      const favDesk = locDesks.find(d => d.code === stats.mostCommonDesk?.deskCode);
-      if (favDesk) {
-        const avail = getDeskAvailability(favDesk.id, targetDate);
-        const isSlotAvail = slot === 'full_day' ? avail.full_day : slot === 'morning' ? avail.morning : avail.afternoon;
-        const canBook = (!avail.isDesignatedToOther || hasAdminAccess(currentUser.role)) &&
-                        (!avail.requiresApproval || hasAdminAccess(currentUser.role) || favDesk.designatedUserId === currentUser.id);
-        if (isSlotAvail && canBook) {
-          return { desk: favDesk, reason: 'Your Favorite Station' };
-        }
+  // Compute today's recommended desk and available count in a single memoized pass
+  const { recommendedToday, availableDesksTodayCount } = useMemo(() => {
+    let availableCount = 0;
+    for (const d of activePreferredDesks) {
+      const avail = getDeskAvailability(d.id, todayIso);
+      const isSlotAvail =
+        quickSlot === 'full_day'
+          ? avail.full_day
+          : quickSlot === 'morning'
+          ? avail.morning
+          : avail.afternoon;
+      if (isSlotAvail && !avail.isDesignatedToOther && !avail.requiresApproval) {
+        availableCount++;
       }
     }
 
-    // 2. Desk designated to current user
-    const userDesk = locDesks.find(d => d.designatedUserId === currentUser.id);
-    if (userDesk) {
-      const avail = getDeskAvailability(userDesk.id, targetDate);
-      const isSlotAvail = slot === 'full_day' ? avail.full_day : slot === 'morning' ? avail.morning : avail.afternoon;
-      if (isSlotAvail) {
-        return { desk: userDesk, reason: 'Your Designated Station' };
-      }
-    }
-
-    // 3. Unreserved hot desk that does not require approval
-    const hotDesks = locDesks.filter(d => 
-      (!d.allocationType || d.allocationType === 'unreserved') && 
-      !d.requiresApproval && 
-      !d.designatedUserId
+    const recommended = findRecommendedDesk(
+      activePreferredDesks,
+      todayIso,
+      quickSlot,
+      favoriteDeskCode,
+      currentUser.id,
+      currentUser.role,
+      getDeskAvailability
     );
 
-    for (const d of hotDesks) {
-      const avail = getDeskAvailability(d.id, targetDate);
-      const isSlotAvail = slot === 'full_day' ? avail.full_day : slot === 'morning' ? avail.morning : avail.afternoon;
-      if (isSlotAvail && !avail.isDesignatedToOther) {
-        return { 
-          desk: d, 
-          reason: d.deskType === 'standing' ? 'Standing Hot Desk' : 'Available Hot Desk' 
-        };
-      }
-    }
+    return { recommendedToday: recommended, availableDesksTodayCount: availableCount };
+  }, [
+    activePreferredDesks,
+    todayIso,
+    quickSlot,
+    favoriteDeskCode,
+    currentUser.id,
+    currentUser.role,
+    getDeskAvailability,
+  ]);
 
-    // 4. Any active desk available without approval
-    for (const d of locDesks) {
-      const avail = getDeskAvailability(d.id, targetDate);
-      const isSlotAvail = slot === 'full_day' ? avail.full_day : slot === 'morning' ? avail.morning : avail.afternoon;
-      if (isSlotAvail && !avail.isDesignatedToOther && !avail.requiresApproval) {
-        return { desk: d, reason: 'Optimal Available Desk' };
-      }
-    }
-
-    return null;
-  };
-
-  const recommendedToday = getRecommendedDesk(todayIso, quickSlot, preferredLocId);
-  const recommendedTomorrow = getRecommendedDesk(tomorrowIso, quickSlot, preferredLocId);
-
-  // Available count at preferred location for today
-  const availableDesksTodayCount = desks.filter(d => {
-    if (d.locationId !== preferredLocId || d.status !== 'active') return false;
-    const avail = getDeskAvailability(d.id, todayIso);
-    return (quickSlot === 'full_day' ? avail.full_day : quickSlot === 'morning' ? avail.morning : avail.afternoon) && 
-           !avail.isDesignatedToOther && 
-           !avail.requiresApproval;
-  }).length;
+  const recommendedTomorrow = useMemo(
+    () =>
+      findRecommendedDesk(
+        activePreferredDesks,
+        tomorrowIso,
+        quickSlot,
+        favoriteDeskCode,
+        currentUser.id,
+        currentUser.role,
+        getDeskAvailability
+      ),
+    [
+      activePreferredDesks,
+      tomorrowIso,
+      quickSlot,
+      favoriteDeskCode,
+      currentUser.id,
+      currentUser.role,
+      getDeskAvailability,
+    ]
+  );
 
   const handle1ClickBook = async (targetDate: string, desk: Desk) => {
     const result = await bookDesk(desk.id, targetDate, quickSlot, '1-Click Quick Book');

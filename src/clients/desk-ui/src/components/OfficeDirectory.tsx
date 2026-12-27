@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   useWorkspaceActions,
   useWorkspaceDataContext,
   useWorkspaceSelection,
 } from '../context/DeskBookingContext';
+import { indexActiveBookingsForDateByUser, indexLocationsById } from '../utils/bookingIndex';
 import { SEARCH_DEBOUNCE_MS } from '../utils/searchUtils';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
-import { Search, MapPin, Building2, User as UserIcon, Monitor, Calendar } from 'lucide-react';
+import { Search, MapPin } from 'lucide-react';
 
 export const OfficeDirectory: React.FC = () => {
   const { locations, desks, users, bookings } = useWorkspaceDataContext();
@@ -20,17 +21,37 @@ export const OfficeDirectory: React.FC = () => {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
 
-  const filteredUsers = users.filter(u => {
-    if (!debouncedSearch.trim()) return true;
+  const filteredUsers = useMemo(() => {
+    if (!debouncedSearch.trim()) return users;
     const q = debouncedSearch.toLowerCase();
-    return u.name.toLowerCase().includes(q) || u.department.toLowerCase().includes(q) || u.jobTitle.toLowerCase().includes(q);
-  });
+    return users.filter(
+      u =>
+        u.name.toLowerCase().includes(q) ||
+        u.department.toLowerCase().includes(q) ||
+        u.jobTitle.toLowerCase().includes(q)
+    );
+  }, [users, debouncedSearch]);
 
-  const filteredDesks = desks.filter(d => {
-    if (!debouncedSearch.trim()) return true;
+  const filteredDesks = useMemo(() => {
+    if (!debouncedSearch.trim()) return desks;
     const q = debouncedSearch.toLowerCase();
-    return d.code.toLowerCase().includes(q) || d.name.toLowerCase().includes(q) || d.equipment.some(e => e.toLowerCase().includes(q));
-  });
+    return desks.filter(
+      d =>
+        d.code.toLowerCase().includes(q) ||
+        d.name.toLowerCase().includes(q) ||
+        d.equipment.some(e => e.toLowerCase().includes(q))
+    );
+  }, [desks, debouncedSearch]);
+
+  const activeBookingByUser = useMemo(
+    () => indexActiveBookingsForDateByUser(bookings, selectedDate),
+    [bookings, selectedDate]
+  );
+
+  const locationsById = useMemo(
+    () => indexLocationsById(locations),
+    [locations]
+  );
 
   return (
     <div className="space-y-6">
@@ -83,10 +104,8 @@ export const OfficeDirectory: React.FC = () => {
       {tab === 'colleagues' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredUsers.map(user => {
-            // Check if this user has a booking on the selected date
-            const todayBooking = bookings.find(
-              b => b.userId === user.id && b.date === selectedDate && b.status !== 'cancelled'
-            );
+            // O(1) lookup for this user's active booking on the selected date
+            const todayBooking = activeBookingByUser.get(user.id);
 
             return (
               <div key={user.id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex items-start gap-4">
@@ -130,7 +149,7 @@ export const OfficeDirectory: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredDesks.map(desk => {
-            const loc = locations.find(l => l.id === desk.locationId);
+            const loc = locationsById.get(desk.locationId);
 
             return (
               <div key={desk.id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-2">
