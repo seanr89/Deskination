@@ -1,11 +1,73 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using BookingApi.Auth;
 using BookingApi.Data;
 using BookingApi.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace BookingApi.Endpoints;
+
+public static class LocationFloorSqlHelper
+{
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DictionaryKeyPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    public const string PostgresLocationsWithoutElementsSql = """
+        SELECT
+            "Id", "Name", "City", "Country", "Address", "Timezone",
+            COALESCE(
+                (SELECT jsonb_agg(elem - 'elements' ORDER BY ord)
+                 FROM jsonb_array_elements("Floors") WITH ORDINALITY AS f(elem, ord)),
+                '[]'::jsonb
+            )::text AS "FloorsJson",
+            "AdvanceBookingDaysLimit", "OpeningHours", "Description"
+        FROM "Locations"
+        ORDER BY "Id"
+        """;
+
+    public const string PostgresSingleFloorSelectSql = """
+        SELECT elem::text AS "Value"
+        FROM "Locations",
+             jsonb_array_elements("Floors") AS elem
+        WHERE "Id" = {0} AND elem->>'id' = {1}
+        LIMIT 1
+        """;
+
+    public const string PostgresUpdateFloorElementsSql = """
+        UPDATE "Locations" AS l
+        SET "Floors" = jsonb_set(
+            l."Floors",
+            ARRAY[(target.ord - 1)::text, 'elements'],
+            CAST({2} AS jsonb),
+            true
+        )
+        FROM (
+            SELECT ord
+            FROM "Locations" AS loc,
+                 jsonb_array_elements(loc."Floors") WITH ORDINALITY AS f(elem, ord)
+            WHERE loc."Id" = {0} AND f.elem->>'id' = {1}
+            LIMIT 1
+        ) AS target
+        WHERE l."Id" = {0}
+        """;
+}
+
+public sealed record LocationWithoutElementsRow(
+    string Id,
+    string Name,
+    string City,
+    string Country,
+    string Address,
+    string Timezone,
+    string FloorsJson,
+    int AdvanceBookingDaysLimit,
+    string OpeningHours,
+    string Description
+);
 
 public static class LocationsEndpoints
 {
@@ -19,8 +81,58 @@ public static class LocationsEndpoints
             HttpRequest request,
             HttpResponse response,
             DeskinationDbContext db,
-            CancellationToken cancellationToken) =>
+            CancellationToken cancellationToken,
+            bool? includeElements = null) =>
         {
+            var wantElements = includeElements ?? true;
+            if (!wantElements)
+            {
+                List<Location> summaryLocations;
+                if (db.Database.IsNpgsql())
+                {
+                    var rows = await db.Database
+                        .SqlQueryRaw<LocationWithoutElementsRow>(LocationFloorSqlHelper.PostgresLocationsWithoutElementsSql)
+                        .ToListAsync(cancellationToken);
+
+                    summaryLocations = rows.Select(r =>
+                    {
+                        var floors = JsonSerializer.Deserialize<List<Floor>>(r.FloorsJson, LocationFloorSqlHelper.JsonOptions) ?? [];
+                        var strippedFloors = floors.Select(f => f with { Elements = null }).ToList();
+                        return new Location(
+                            r.Id,
+                            r.Name,
+                            r.City,
+                            r.Country,
+                            r.Address,
+                            r.Timezone,
+                            strippedFloors,
+                            r.AdvanceBookingDaysLimit,
+                            r.OpeningHours,
+                            r.Description);
+                    }).ToList();
+                }
+                else
+                {
+                    var allLocations = await db.Locations
+                        .AsNoTracking()
+                        .OrderBy(l => l.Id)
+                        .ToListAsync(cancellationToken);
+
+                    summaryLocations = allLocations
+                        .Select(loc => loc with
+                        {
+                            Floors = loc.Floors.Select(f => f with { Elements = null }).ToList()
+                        })
+                        .ToList();
+                }
+
+                return HttpCachingHelper.OkOrNotModified(
+                    request,
+                    response,
+                    summaryLocations,
+                    metadataSuffix: "includeElements=false");
+            }
+
             var locations = await db.Locations
                 .AsNoTracking()
                 .OrderBy(l => l.Id)
@@ -28,7 +140,7 @@ public static class LocationsEndpoints
             return HttpCachingHelper.OkOrNotModified(request, response, locations);
         })
         .WithName("GetLocations")
-        .WithSummary("Returns all Location hubs including nested floors, zones, and architectural floor elements.");
+        .WithSummary("Returns all Location hubs with optional includeElements=false summary mode omitting floor architectural elements.");
 
         group.MapGet("/occupancy/report", async (
             string startDate,
@@ -445,6 +557,57 @@ public static class LocationsEndpoints
         .WithName("DeleteLocation")
         .WithSummary("Deletes a Location and cascades deletion to all associated desks and bookings.");
 
+        group.MapGet("/{locationId}/floors/{floorId}", async (
+            string locationId,
+            string floorId,
+            HttpRequest request,
+            HttpResponse response,
+            DeskinationDbContext db,
+            CancellationToken cancellationToken) =>
+        {
+            if (db.Database.IsNpgsql())
+            {
+                var floorJson = await db.Database
+                    .SqlQueryRaw<string>(LocationFloorSqlHelper.PostgresSingleFloorSelectSql, locationId, floorId)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (floorJson is not null)
+                {
+                    var floor = JsonSerializer.Deserialize<Floor>(floorJson, LocationFloorSqlHelper.JsonOptions);
+                    if (floor is not null)
+                    {
+                        return HttpCachingHelper.OkOrNotModified(request, response, floor);
+                    }
+                }
+
+                var locationExists = await db.Locations
+                    .AsNoTracking()
+                    .AnyAsync(l => l.Id == locationId, cancellationToken);
+
+                return locationExists
+                    ? Results.NotFound(new { message = $"Floor '{floorId}' not found in location '{locationId}'." })
+                    : Results.NotFound(new { message = $"Location '{locationId}' not found." });
+            }
+
+            var row = await db.Locations
+                .AsNoTracking()
+                .Where(l => l.Id == locationId)
+                .Select(l => new { l.Floors })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (row is null)
+            {
+                return Results.NotFound(new { message = $"Location '{locationId}' not found." });
+            }
+
+            var targetFloor = row.Floors.FirstOrDefault(f => f.Id == floorId);
+            return targetFloor is not null
+                ? HttpCachingHelper.OkOrNotModified(request, response, targetFloor)
+                : Results.NotFound(new { message = $"Floor '{floorId}' not found in location '{locationId}'." });
+        })
+        .WithName("GetLocationFloor")
+        .WithSummary("Returns a single Floor with its zones and architectural elements for a location.");
+
         group.MapPut("/{locationId}/floors/{floorId}/elements", async (
             string locationId,
             string floorId,
@@ -452,33 +615,73 @@ public static class LocationsEndpoints
             DeskinationDbContext db,
             CancellationToken cancellationToken) =>
         {
-            var existing = await db.Locations.FindAsync([locationId], cancellationToken);
+            var nextElements = request.Elements ?? [];
+
+            if (db.Database.IsNpgsql())
+            {
+                var elementsJson = JsonSerializer.Serialize(nextElements, LocationFloorSqlHelper.JsonOptions);
+                var affected = await db.Database.ExecuteSqlRawAsync(
+                    LocationFloorSqlHelper.PostgresUpdateFloorElementsSql,
+                    [locationId, floorId, elementsJson],
+                    cancellationToken);
+
+                if (affected == 0)
+                {
+                    var locationExists = await db.Locations
+                        .AsNoTracking()
+                        .AnyAsync(l => l.Id == locationId, cancellationToken);
+
+                    return locationExists
+                        ? Results.NotFound(new { message = $"Floor '{floorId}' not found in location '{locationId}'." })
+                        : Results.NotFound(new { message = $"Location '{locationId}' not found." });
+                }
+
+                var updatedFloorJson = await db.Database
+                    .SqlQueryRaw<string>(LocationFloorSqlHelper.PostgresSingleFloorSelectSql, locationId, floorId)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                var pgUpdatedFloor = updatedFloorJson is not null
+                    ? JsonSerializer.Deserialize<Floor>(updatedFloorJson, LocationFloorSqlHelper.JsonOptions)
+                    : null;
+
+                return pgUpdatedFloor is not null
+                    ? Results.Ok(pgUpdatedFloor)
+                    : Results.NotFound(new { message = $"Floor '{floorId}' not found in location '{locationId}'." });
+            }
+
+            var existing = await db.Locations
+                .AsNoTracking()
+                .Where(l => l.Id == locationId)
+                .Select(l => new { l.Floors })
+                .FirstOrDefaultAsync(cancellationToken);
+
             if (existing is null)
             {
                 return Results.NotFound(new { message = $"Location '{locationId}' not found." });
             }
 
-            var targetFloor = existing.Floors.FirstOrDefault(f => f.Id == floorId);
-            if (targetFloor is null)
+            var existingFloor = existing.Floors.FirstOrDefault(f => f.Id == floorId);
+            if (existingFloor is null)
             {
                 return Results.NotFound(new { message = $"Floor '{floorId}' not found in location '{locationId}'." });
             }
 
-            var updatedFloor = targetFloor with { Elements = request.Elements ?? [] };
+            var updatedFloor = existingFloor with { Elements = nextElements };
             var updatedFloors = existing.Floors
                 .Select(f => f.Id == floorId ? updatedFloor : f)
                 .ToList();
 
-            var updatedLocation = existing with { Floors = updatedFloors };
-            db.Entry(existing).State = EntityState.Detached;
-            db.Locations.Update(updatedLocation);
-            await db.SaveChangesAsync(cancellationToken);
+            var updatedFloorsJson = JsonSerializer.Serialize(updatedFloors, LocationFloorSqlHelper.JsonOptions);
+            await db.Database.ExecuteSqlRawAsync(
+                """UPDATE "Locations" SET "Floors" = {0} WHERE "Id" = {1}""",
+                [updatedFloorsJson, locationId],
+                cancellationToken);
 
             return Results.Ok(updatedFloor);
         })
         .RequireAuthorization(AuthPolicies.AdminOnly)
         .WithName("UpdateFloorElements")
-        .WithSummary("Updates the architectural FloorElement[] array on a specific floor.");
+        .WithSummary("Updates only the architectural FloorElement[] array on a specific floor using targeted JSONB update on PostgreSQL.");
 
         group.MapGet("/{id}/occupancy", async (string id, string? date, DeskinationDbContext db, CancellationToken cancellationToken) =>
         {
@@ -588,13 +791,23 @@ public static class LocationsEndpoints
                     b.Date == targetDate &&
                     b.Status != BookingStatus.Cancelled &&
                     b.Status != BookingStatus.Rejected)
+                .Select(b => new ColleaguePresenceDto(
+                    b.Id,
+                    b.UserId,
+                    b.UserName,
+                    b.UserDepartment,
+                    b.DeskId,
+                    b.DeskCode,
+                    b.FloorId,
+                    b.Slot,
+                    b.Status))
                 .ToListAsync(cancellationToken);
 
             return Results.Ok(colleaguesBookings);
         })
         .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetColleaguesInOffice")
-        .WithSummary("Returns active bookings for colleagues in the office on the specified date.");
+        .WithSummary("Returns slim ColleaguePresenceDto records for colleagues in the office on the specified date.");
 
         return app;
     }

@@ -28,11 +28,11 @@
 4. **Minimal API Endpoint Groups (`Endpoints/` + `Program.cs`)**:
    - `Program.cs`: `UseForwardedHeaders()` (`X-Forwarded-For` / `X-Forwarded-Proto`, restricted to loopback + configured `ForwardedHeaders:KnownProxies` / `KnownIPNetworks` outside `Development`), `UseRateLimiter()` (`BookingMutations`, `SearchQueries`, and global partitioned limits), `GET /api/health` (unauthenticated lightweight `CanConnectAsync` readiness probe), `GET /api/diagnostics` (`AdminOnly` status, provider, and entity counts), and CORS policy `"DeskUiClient"` resolved from `Cors:AllowedOrigins` (defaulting to `http://localhost:3000`, `http://localhost:5173`).
    - `AuthEndpoints.cs`: `/api/auth` (`/status`, `/me`, `/admin-check`, `/owner-check`).
-   - `UsersEndpoints.cs`: `/api/users` (list, `/me` GET/PUT, `/{id}`, `/` POST, `/{id}/stats`).
-   - `LocationsEndpoints.cs`: `/api/locations` (CRUD, `/{locationId}/floors/{floorId}/elements`, `/{id}/occupancy`, `/{id}/colleagues`).
+   - `UsersEndpoints.cs`: `/api/users` (list returning slim `UserDirectoryItemDto` with `email` omitted for non-admin callers, `/me` GET/PUT, `/{id}`, `/` POST, `/{id}/stats`).
+   - `LocationsEndpoints.cs`: `/api/locations` (CRUD, optional `includeElements=false` summary mode, `GET /{locationId}/floors/{floorId}` single-floor fetch, `PUT /{locationId}/floors/{floorId}/elements` using targeted PostgreSQL `jsonb_set` updates rather than full-location rewrites—normalizing `Floors`/`FloorElements` into relational tables remains a future scaling option, `/{id}/occupancy`, `/{id}/colleagues` projecting slim `ColleaguePresenceDto`).
    - `DesksEndpoints.cs`: `/api/desks` (CRUD, `/{id}/availability`, `/{id}/allocation`, `/{id}/position`, `/positions` batch tx).
-   - `BookingsEndpoints.cs`: `/api/bookings` (list/get, `/` POST transactional booking/request, `/{id}` PUT/DELETE, `/{id}/cancel`, `/{id}/check-in`, `/{id}/approve`, `/{id}/reject`).
-   - `WorkspaceEndpoints.cs`: `/api/workspace/analytics` (`EmployeeOrAdmin`) and `/api/workspace/reset` (`AdminOnly`).
+   - `BookingsEndpoints.cs`: `/api/bookings` (list/get with optional `includeDetails=false` slim `BookingListItemDto` projection, `/` POST transactional booking/request, `/{id}` PUT/DELETE, `/{id}/cancel`, `/{id}/check-in`, `/{id}/approve`, `/{id}/reject`).
+   - `WorkspaceEndpoints.cs`: `/api/workspace/analytics` (`EmployeeOrAdmin`, slim `ColleaguePresenceDto` in `colleaguesByDate`, opt-in `includeAvailability`, `includeOccupancy`, `includeColleagues`, `includeUserStats` flags) and `/api/workspace/reset` (`AdminOnly`).
    - `Program.cs` declares `public partial class Program;` for `WebApplicationFactory<Program>`.
 
 ## Verification

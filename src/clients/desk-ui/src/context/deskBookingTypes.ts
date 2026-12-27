@@ -1,6 +1,7 @@
 import type React from 'react';
 import type {
   Booking,
+  ColleaguePresence,
   Desk,
   DeskAllocationType,
   FloorElement,
@@ -8,6 +9,7 @@ import type {
   SlotAvailability,
   SlotType,
   User,
+  UserDirectoryItem,
   UserStats,
 } from '../types/deskBooking';
 
@@ -45,7 +47,7 @@ export interface WorkspaceSelectionContextType {
 }
 
 export interface WorkspaceDataContextType {
-  users: User[];
+  users: UserDirectoryItem[];
   currentUser: User;
   locations: Location[];
   desks: Desk[];
@@ -61,7 +63,7 @@ export interface WorkspaceAnalyticsContextType {
   getUserStats: (userId: string) => UserStats;
   getDeskAvailability: (deskId: string, date: string) => SlotAvailability;
   getLocationOccupancy: (locationId: string, date: string) => LocationOccupancy;
-  getColleaguesInOfficeToday: (locationId: string, date: string) => Booking[];
+  getColleaguesInOfficeToday: (locationId: string, date: string) => ColleaguePresence[];
   ensureUserStats: (userId: string) => void;
   ensureDateAvailability: (locationId: string, date: string) => void;
   ensureColleagues: (locationId: string, date: string) => void;
@@ -71,6 +73,7 @@ export interface WorkspaceActionsContextType {
   setCurrentUser: (user: User) => void;
   upsertUser: (user: User, options?: { skipPersist?: boolean }) => void;
   ensureUsersLoaded: () => Promise<void>;
+  ensureFloorLoaded: (locationId: string, floorId: string) => Promise<void>;
 
   // Actions
   bookDesk: (
@@ -137,7 +140,7 @@ export interface DeskBookingContextType
 
 export interface DeskBookingProviderProps {
   children: React.ReactNode;
-  initialUsers?: User[];
+  initialUsers?: UserDirectoryItem[];
   initialCurrentUser?: User;
   initialLocations?: Location[];
   initialDesks?: Desk[];

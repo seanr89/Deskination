@@ -793,11 +793,12 @@ public sealed class QueryPerformanceOptimizationTests(SqlCaptureWebApplicationFa
             s.Contains("GROUP BY", StringComparison.OrdinalIgnoreCase) &&
             s.Contains("COUNT(DISTINCT", StringComparison.OrdinalIgnoreCase));
 
-        // Any query selecting full Booking columns (e.g. "Notes") must be scoped to colleagueDates (IN), NOT a >= / <= date range
-        var fullBookingSelects = bookingSelects.Where(s => s.Contains("\"Notes\"", StringComparison.Ordinal)).ToList();
-        Assert.Single(fullBookingSelects);
-        Assert.DoesNotContain(">=", fullBookingSelects[0], StringComparison.Ordinal);
-        Assert.DoesNotContain("<=", fullBookingSelects[0], StringComparison.Ordinal);
+        // Zero queries on Bookings should materialize verbose/sensitive fields
+        Assert.DoesNotContain(bookingSelects, s =>
+            s.Contains("\"Notes\"", StringComparison.Ordinal) ||
+            s.Contains("\"UserEmail\"", StringComparison.Ordinal) ||
+            s.Contains("\"ApprovalReason\"", StringComparison.Ordinal) ||
+            s.Contains("\"ReviewNotes\"", StringComparison.Ordinal));
 
         var analytics = await res.Content.ReadFromJsonAsync<WorkspaceAnalyticsResponse>();
         Assert.NotNull(analytics);

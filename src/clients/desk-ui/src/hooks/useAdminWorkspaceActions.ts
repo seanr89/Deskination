@@ -8,7 +8,7 @@ import type {
   FloorElement,
   Location,
   SlotType,
-  User,
+  UserDirectoryItem,
 } from '../types/deskBooking';
 import type { SaveFloorLayoutParams } from '../context/deskBookingTypes';
 import { getTodayIsoDate } from '../utils/dateUtils';
@@ -27,7 +27,7 @@ import {
 } from '../services/apiClient';
 
 export interface UseAdminWorkspaceActionsParams {
-  setUsers: React.Dispatch<React.SetStateAction<User[]>>;
+  setUsers: React.Dispatch<React.SetStateAction<UserDirectoryItem[]>>;
   locations: Location[];
   setLocations: React.Dispatch<React.SetStateAction<Location[]>>;
   currentLocationId: string;

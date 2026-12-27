@@ -10,7 +10,7 @@ import {
   updateDeskApi,
   updateFloorElementsApi,
 } from '../../services/apiClient';
-import type { Booking, Desk, Floor, FloorElement, Location, SlotType, User } from '../../types/deskBooking';
+import type { Booking, Desk, Floor, FloorElement, Location, SlotType, UserDirectoryItem } from '../../types/deskBooking';
 
 let stateCells: unknown[] = [];
 let stateCursor = 0;
@@ -361,7 +361,7 @@ describe('useAdminWorkspaceActions.saveFloorLayout', () => {
     };
 
     const actions = useAdminWorkspaceActions({
-      setUsers: vi.fn() as React.Dispatch<React.SetStateAction<User[]>>,
+      setUsers: vi.fn() as React.Dispatch<React.SetStateAction<UserDirectoryItem[]>>,
       locations: locationsState,
       setLocations,
       currentLocationId: 'loc-london',

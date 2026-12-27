@@ -19,6 +19,8 @@ import {
   approveBookingRequestApi,
   deleteDeskApi,
   fetchBookingsPage,
+  fetchLocationFloor,
+  fetchLocations,
   fetchUsersPage,
   fetchWorkspaceAnalytics,
   upsertCurrentUser,
@@ -76,6 +78,7 @@ vi.mock('../../services/apiClient', async importOriginal => {
     fetchUsers: vi.fn(async () => []),
     fetchUsersPage: vi.fn(async () => ({ items: [], totalCount: 0, hasMore: false, nextCursor: null })),
     fetchLocations: vi.fn(async () => []),
+    fetchLocationFloor: vi.fn(async () => null),
     fetchDesks: vi.fn(async () => []),
     fetchDesksPage: vi.fn(async () => ({ items: [], totalCount: 0, hasMore: false, nextCursor: null })),
     fetchBookings: vi.fn(async () => []),
@@ -480,6 +483,10 @@ describe('DeskBookingContext', () => {
 
       const p1 = ctx.refreshWorkspace();
       const p2 = ctx.refreshWorkspace();
+      expect(fetchLocations).toHaveBeenCalledWith({
+        includeElements: false,
+        signal: expect.any(AbortSignal),
+      });
       expect(fetchUsersPage).not.toHaveBeenCalled();
       expect(fetchBookingsPage).toHaveBeenCalledTimes(1);
       expect(fetchBookingsPage).toHaveBeenCalledWith(
@@ -590,6 +597,72 @@ describe('DeskBookingContext', () => {
       expect(ctx.users).toEqual([]);
       expect(ctx.bookings).toEqual([]);
       expect(ctx.bookingsTotalCount).toBe(0);
+    });
+
+    it('loads floor elements lazily via ensureFloorLoaded once per floor and handles directory users without email in upsertUser', async () => {
+      vi.mocked(getCurrentIdToken).mockResolvedValue('mock-jwt-token');
+      const summaryLocation: Location = {
+        ...londonLocation,
+        floors: [
+          {
+            id: 'flr-ldn-4',
+            locationId: 'loc-london',
+            name: 'Level 4 - Engineering',
+            level: 4,
+            zones: [],
+          },
+        ],
+      };
+      const hydratedFloor = {
+        ...summaryLocation.floors[0],
+        elements: [
+          {
+            id: 'elem-1',
+            name: 'Meeting Room',
+            type: 'room' as const,
+            x: 10,
+            y: 10,
+            width: 20,
+            height: 20,
+          },
+        ],
+      };
+      vi.mocked(fetchLocationFloor).mockResolvedValueOnce(hydratedFloor);
+      vi.mocked(upsertCurrentUser).mockResolvedValueOnce(employeeUser);
+
+      activeStateCells = [];
+      stateCursor = 0;
+      let ctx = renderProviderAndCapture({
+        initialUsers: [
+          {
+            id: 'usr-dir-only',
+            name: 'Directory Only User',
+            role: 'employee',
+            department: 'Design',
+            jobTitle: 'Designer',
+            avatarColor: 'bg-slate-600',
+          },
+        ],
+        initialCurrentUser: employeeUser,
+        initialLocations: [summaryLocation],
+      });
+
+      await ctx.ensureFloorLoaded('loc-london', 'flr-ldn-4');
+      await ctx.ensureFloorLoaded('loc-london', 'flr-ldn-4');
+      expect(fetchLocationFloor).toHaveBeenCalledTimes(1);
+      expect(fetchLocationFloor).toHaveBeenCalledWith('loc-london', 'flr-ldn-4', {
+        signal: expect.any(AbortSignal),
+      });
+
+      stateCursor = 0;
+      ctx = renderProviderAndCapture({
+        initialCurrentUser: employeeUser,
+        initialLocations: [summaryLocation],
+      });
+      expect(ctx.locations[0].floors[0].elements).toEqual(hydratedFloor.elements);
+
+      // Must not throw when comparing against a directory user with undefined email
+      expect(() => ctx.upsertUser(employeeUser)).not.toThrow();
     });
 
     it('does not bump dataVersion when upsertUser returns unchanged analytics-relevant fields', async () => {

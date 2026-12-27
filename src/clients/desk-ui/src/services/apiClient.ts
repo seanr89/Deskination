@@ -2,7 +2,9 @@ import { getCurrentIdToken } from './authService';
 import { normalizeServerSearchTerm } from '../utils/searchUtils';
 import type {
   Booking,
+  BookingListItem,
   BookingStatus,
+  ColleaguePresence,
   DailyOccupancyReportResponse,
   Desk,
   DeskAllocationType,
@@ -15,6 +17,7 @@ import type {
   SlotAvailability,
   SlotType,
   User,
+  UserDirectoryItem,
   UserStats,
 } from '../types/deskBooking';
 
@@ -53,7 +56,7 @@ export interface WorkspaceSnapshotApiResponse {
 export interface WorkspaceAnalyticsApiResponse {
   availabilityByDate: Record<string, Record<string, SlotAvailability>>;
   occupancyByDate: Record<string, { total: number; booked: number; rate: number }>;
-  colleaguesByDate: Record<string, Booking[]>;
+  colleaguesByDate: Record<string, ColleaguePresence[]>;
   userStats?: UserStats | null;
 }
 
@@ -99,7 +102,7 @@ function withNormalizedSearch<T extends { search?: string }>(params?: T): T | un
   };
 }
 
-function buildQueryString(params?: Record<string, string | number | undefined>): string {
+function buildQueryString(params?: Record<string, string | number | boolean | undefined>): string {
   if (!params) return '';
   const searchParams = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -296,16 +299,16 @@ export interface FetchUsersParams {
   offset?: number;
 }
 
-export function fetchUsers(params?: FetchUsersParams, options?: ApiCallOptions): Promise<User[]> {
-  return apiRequest<User[]>(
-    `/api/users${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
+export function fetchUsers(params?: FetchUsersParams, options?: ApiCallOptions): Promise<UserDirectoryItem[]> {
+  return apiRequest<UserDirectoryItem[]>(
+    `/api/users${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | boolean | undefined>)}`,
     options
   );
 }
 
-export function fetchUsersPage(params?: FetchUsersParams, options?: ApiCallOptions): Promise<PaginatedResponse<User>> {
-  return apiRequestWithMeta<User>(
-    `/api/users${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
+export function fetchUsersPage(params?: FetchUsersParams, options?: ApiCallOptions): Promise<PaginatedResponse<UserDirectoryItem>> {
+  return apiRequestWithMeta<UserDirectoryItem>(
+    `/api/users${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | boolean | undefined>)}`,
     options
   );
 }
@@ -361,8 +364,27 @@ export function fetchUserStats(
 
 // --- Locations Endpoints (/api/locations) ---
 
-export function fetchLocations(options?: ApiCallOptions): Promise<Location[]> {
-  return apiRequest<Location[]>('/api/locations', options);
+export function fetchLocations(
+  options?: ApiCallOptions & { includeElements?: boolean }
+): Promise<Location[]> {
+  const { includeElements, ...callOptions } = options ?? {};
+  const hasCallOptions =
+    callOptions.signal !== undefined || callOptions.timeoutMs !== undefined;
+  const endpoint = `/api/locations${buildQueryString({ includeElements })}`;
+  return hasCallOptions
+    ? apiRequest<Location[]>(endpoint, callOptions)
+    : apiRequest<Location[]>(endpoint);
+}
+
+export function fetchLocationFloor(
+  locationId: string,
+  floorId: string,
+  options?: ApiCallOptions
+): Promise<Floor> {
+  return apiRequest<Floor>(
+    `/api/locations/${encodeURIComponent(locationId)}/floors/${encodeURIComponent(floorId)}`,
+    options
+  );
 }
 
 export function fetchLocationById(id: string): Promise<Location> {
@@ -449,8 +471,8 @@ export function fetchLocationColleagues(
   locationId: string,
   date: string,
   options?: ApiCallOptions
-): Promise<Booking[]> {
-  return apiRequest<Booking[]>(
+): Promise<ColleaguePresence[]> {
+  return apiRequest<ColleaguePresence[]>(
     `/api/locations/${encodeURIComponent(locationId)}/colleagues${buildQueryString({ date })}`,
     options
   );
@@ -585,18 +607,34 @@ export interface FetchBookingsParams {
   limit?: number;
   offset?: number;
   cursor?: string;
+  includeDetails?: boolean;
 }
 
 export function fetchBookings(params?: FetchBookingsParams, options?: ApiCallOptions): Promise<Booking[]> {
   return apiRequest<Booking[]>(
-    `/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
+    `/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | boolean | undefined>)}`,
     options
   );
 }
 
 export function fetchBookingsPage(params?: FetchBookingsParams, options?: ApiCallOptions): Promise<PaginatedResponse<Booking>> {
   return apiRequestWithMeta<Booking>(
-    `/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | undefined>)}`,
+    `/api/bookings${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | boolean | undefined>)}`,
+    options
+  );
+}
+
+export function fetchBookingsListPage(
+  params?: Omit<FetchBookingsParams, 'includeDetails'>,
+  options?: ApiCallOptions
+): Promise<PaginatedResponse<BookingListItem>> {
+  return apiRequestWithMeta<BookingListItem>(
+    `/api/bookings${buildQueryString(
+      withNormalizedSearch({ ...params, includeDetails: false }) as Record<
+        string,
+        string | number | boolean | undefined
+      >
+    )}`,
     options
   );
 }
@@ -713,6 +751,10 @@ export function fetchWorkspaceAnalytics(
     todayDate?: string;
     advanceDays?: number;
     userId?: string;
+    includeAvailability?: boolean;
+    includeOccupancy?: boolean;
+    includeColleagues?: boolean;
+    includeUserStats?: boolean;
   },
   options?: ApiCallOptions
 ): Promise<WorkspaceAnalyticsApiResponse> {

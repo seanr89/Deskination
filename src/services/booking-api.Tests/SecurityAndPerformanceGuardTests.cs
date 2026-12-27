@@ -424,6 +424,20 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
         Assert.DoesNotContain("ComputeUserStats(", workspaceAnalyticsBody, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ColleaguesAndFloorElementEndpoints_UseSlimProjectionsAndTargetedUpdates()
+    {
+        var apiRoot = LocateBookingApiDirectory();
+        var locationsSource = File.ReadAllText(Path.Combine(apiRoot, "Endpoints", "LocationsEndpoints.cs"));
+
+        var colleaguesBody = ExtractMapHandlerBody(locationsSource, "group.MapGet(\"/{id}/colleagues\"");
+        Assert.Contains("new ColleaguePresenceDto(", colleaguesBody, StringComparison.Ordinal);
+
+        var updateElementsBody = ExtractMapHandlerBody(locationsSource, "group.MapPut(\"/{locationId}/floors/{floorId}/elements\"");
+        Assert.DoesNotContain("db.Locations.Update(", updateElementsBody, StringComparison.Ordinal);
+        Assert.Contains("PostgresUpdateFloorElementsSql", updateElementsBody, StringComparison.Ordinal);
+    }
+
     private static string ExtractMapHandlerBody(string fileContent, string mapSignature)
     {
         var start = fileContent.IndexOf(mapSignature, StringComparison.Ordinal);

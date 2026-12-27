@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import type { Booking, Location, SlotAvailability, UserStats } from '../types/deskBooking';
+import type { ColleaguePresence, Location, SlotAvailability, UserStats } from '../types/deskBooking';
 import {
   DEFAULT_SLOT_AVAILABILITY,
   DEFAULT_USER_STATS,
@@ -34,7 +34,7 @@ export interface WorkspaceAnalyticsSnapshot {
   availabilityByKey: Record<string, SlotAvailability>;
   occupancyByKey: Record<string, LocationOccupancy>;
   userStatsByUserId: Record<string, UserStats>;
-  colleaguesByKey: Record<string, Booking[]>;
+  colleaguesByKey: Record<string, ColleaguePresence[]>;
 }
 
 export interface InvalidateBookingAnalyticsParams {
@@ -108,6 +108,10 @@ export async function loadWorkspaceAnalyticsSnapshot(params: {
   advanceBookingDaysLimit: number;
   selectedDate: string;
   currentUserId: string;
+  includeAvailability?: boolean;
+  includeOccupancy?: boolean;
+  includeColleagues?: boolean;
+  includeUserStats?: boolean;
   signal?: AbortSignal;
 }): Promise<WorkspaceAnalyticsSnapshot | null> {
   if (params.signal?.aborted) return null;
@@ -115,7 +119,17 @@ export async function loadWorkspaceAnalyticsSnapshot(params: {
   const token = await getCurrentIdToken();
   if (!token || params.signal?.aborted) return null;
 
-  const { currentLocationId, advanceBookingDaysLimit, selectedDate, currentUserId, signal } = params;
+  const {
+    currentLocationId,
+    advanceBookingDaysLimit,
+    selectedDate,
+    currentUserId,
+    includeAvailability,
+    includeOccupancy,
+    includeColleagues,
+    includeUserStats,
+    signal,
+  } = params;
   if (!currentLocationId && !currentUserId) {
     return {
       availabilityByKey: {},
@@ -132,6 +146,10 @@ export async function loadWorkspaceAnalyticsSnapshot(params: {
     todayDate: todayIso,
     advanceDays: Math.max(1, advanceBookingDaysLimit || 30),
     userId: currentUserId || undefined,
+    includeAvailability,
+    includeOccupancy,
+    includeColleagues,
+    includeUserStats,
   };
   const response = signal
     ? await fetchWorkspaceAnalytics(queryParams, { signal })
@@ -140,7 +158,7 @@ export async function loadWorkspaceAnalyticsSnapshot(params: {
   const availabilityByKey: Record<string, SlotAvailability> = {};
   const occupancyByKey: Record<string, LocationOccupancy> = {};
   const userStatsByUserId: Record<string, UserStats> = {};
-  const colleaguesByKey: Record<string, Booking[]> = {};
+  const colleaguesByKey: Record<string, ColleaguePresence[]> = {};
 
   for (const [date, deskMap] of Object.entries(response.availabilityByDate ?? {})) {
     for (const [deskId, availability] of Object.entries(deskMap)) {
@@ -180,7 +198,7 @@ export function useWorkspaceAnalytics({
   const [availabilityByKey, setAvailabilityByKey] = useState<Record<string, SlotAvailability>>({});
   const [occupancyByKey, setOccupancyByKey] = useState<Record<string, LocationOccupancy>>({});
   const [userStatsByUserId, setUserStatsByUserId] = useState<Record<string, UserStats>>({});
-  const [colleaguesByKey, setColleaguesByKey] = useState<Record<string, Booking[]>>({});
+  const [colleaguesByKey, setColleaguesByKey] = useState<Record<string, ColleaguePresence[]>>({});
 
   const availabilityDateMetaRef = useRef<Map<string, CacheBucketMeta>>(new Map());
   const occupancyLocationMetaRef = useRef<Map<string, CacheBucketMeta>>(new Map());
@@ -292,7 +310,7 @@ export function useWorkspaceAnalytics({
   );
 
   const applyColleaguesEntry = useCallback(
-    (locationId: string, date: string, list: Booking[], version: number) => {
+    (locationId: string, date: string, list: ColleaguePresence[], version: number) => {
       const cacheKey = buildLocationDateCacheKey(locationId, date);
       touchLruEntry(colleaguesMetaRef.current, cacheKey, {
         fetchedAt: Date.now(),
@@ -756,7 +774,7 @@ export function useWorkspaceAnalytics({
   );
 
   const getColleaguesInOfficeToday = useCallback(
-    (locationId: string, date: string): Booking[] => {
+    (locationId: string, date: string): ColleaguePresence[] => {
       return colleaguesByKey[buildLocationDateCacheKey(locationId, date)] ?? [];
     },
     [colleaguesByKey]

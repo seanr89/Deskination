@@ -31,7 +31,8 @@ public static class BookingsEndpoints
             string? search = null,
             int? limit = null,
             int? offset = null,
-            string? cursor = null) =>
+            string? cursor = null,
+            bool? includeDetails = null) =>
         {
             if (!PaginationHelper.TryValidateLimitAndOffset(
                     limit,
@@ -180,6 +181,42 @@ public static class BookingsEndpoints
             else if (effectiveOffset > 0)
             {
                 query = query.Skip(effectiveOffset);
+            }
+
+            if (includeDetails == false)
+            {
+                var slimRows = await query
+                    .Select(b => new BookingListItemDto(
+                        b.Id,
+                        b.DeskId,
+                        b.DeskCode,
+                        b.DeskName,
+                        b.LocationId,
+                        b.LocationName,
+                        b.FloorId,
+                        b.FloorName,
+                        b.UserId,
+                        b.UserName,
+                        b.UserDepartment,
+                        b.Date,
+                        b.Slot,
+                        b.Status,
+                        b.CreatedAt))
+                    .Take(effectiveLimit + 1)
+                    .ToListAsync(cancellationToken);
+
+                var slimHasMore = slimRows.Count > effectiveLimit;
+                var slimItems = slimHasMore ? slimRows.GetRange(0, effectiveLimit) : slimRows;
+                string? slimNextCursor = null;
+                if (slimHasMore && slimItems.Count > 0)
+                {
+                    var last = slimItems[^1];
+                    slimNextCursor = PaginationHelper.EncodeBookingCursor(
+                        new PaginationHelper.BookingCursor(last.Date, last.CreatedAt, last.Id));
+                }
+
+                PaginationHelper.ApplyPaginationHeaders(response, totalCount, slimHasMore, slimNextCursor);
+                return Results.Ok(slimItems);
             }
 
             var rows = await query.Take(effectiveLimit + 1).ToListAsync(cancellationToken);

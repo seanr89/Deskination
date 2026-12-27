@@ -2,14 +2,18 @@ export type Role = 'employee' | 'admin' | 'owner';
 
 export type SlotType = 'morning' | 'afternoon' | 'full_day';
 
-export interface User {
+export interface UserDirectoryItem {
   id: string;
   name: string;
-  email: string;
+  email?: string;
   role: Role;
   department: string;
   jobTitle: string;
   avatarColor: string;
+}
+
+export interface User extends UserDirectoryItem {
+  email: string;
 }
 
 export type DeskType = 
@@ -90,7 +94,19 @@ export interface Location {
 
 export type BookingStatus = 'confirmed' | 'cancelled' | 'checked_in' | 'pending_approval' | 'rejected';
 
-export interface Booking {
+export interface ColleaguePresence {
+  id: string;
+  userId: string;
+  userName: string;
+  userDepartment: string;
+  deskId: string;
+  deskCode: string;
+  floorId: string;
+  slot: SlotType;
+  status: BookingStatus;
+}
+
+export interface BookingListItem {
   id: string;
   deskId: string;
   deskCode: string;
@@ -101,12 +117,15 @@ export interface Booking {
   floorName: string;
   userId: string;
   userName: string;
-  userEmail: string;
   userDepartment: string;
   date: string; // YYYY-MM-DD
   slot: SlotType;
   status: BookingStatus;
   createdAt: string; // ISO string
+}
+
+export interface Booking extends BookingListItem {
+  userEmail: string;
   cancelledAt?: string;
   checkInAt?: string;
   notes?: string;

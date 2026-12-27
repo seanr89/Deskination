@@ -14,6 +14,7 @@ import {
   fetchUserStats,
   fetchLocations,
   fetchLocationById,
+  fetchLocationFloor,
   createLocationApi,
   updateLocationApi,
   deleteLocationApi,
@@ -35,6 +36,7 @@ import {
   deleteDeskApi,
   fetchBookings,
   fetchBookingsPage,
+  fetchBookingsListPage,
   fetchAllMatchingBookings,
   fetchBookingById,
   createBookingApi,
@@ -179,13 +181,49 @@ describe('apiClient', () => {
       });
     });
 
-    it('fetchLocations calls GET /api/locations', async () => {
+    it('fetchLocations calls GET /api/locations and supports includeElements=false', async () => {
       await fetchLocations();
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringMatching(/\/api\/locations$/),
         expect.objectContaining({
           headers: expect.objectContaining({ Authorization: 'Bearer test-token' }),
         })
+      );
+
+      await fetchLocations({ includeElements: false });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/locations\?includeElements=false$/),
+        expect.objectContaining({
+          headers: expect.objectContaining({ Authorization: 'Bearer test-token' }),
+        })
+      );
+    });
+
+    it('fetchLocationFloor calls GET /api/locations/:locationId/floors/:floorId', async () => {
+      await fetchLocationFloor('loc-london', 'flr-ldn-4');
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/locations\/loc-london\/floors\/flr-ldn-4$/),
+        expect.any(Object)
+      );
+    });
+
+    it('fetchBookings supports includeDetails=false and fetchBookingsListPage sends includeDetails=false', async () => {
+      await fetchBookings({ date: '2026-11-07', includeDetails: false });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/bookings\?date=2026-11-07&includeDetails=false$/),
+        expect.any(Object)
+      );
+
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'X-Total-Count': '1', 'X-Has-More': 'false' }),
+        json: async () => [],
+      });
+      await fetchBookingsListPage({ locationId: 'loc-london', limit: 25 });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/bookings\?locationId=loc-london&limit=25&includeDetails=false$/),
+        expect.any(Object)
       );
     });
 
@@ -781,7 +819,7 @@ describe('apiClient', () => {
       );
     });
 
-    it('fetchWorkspaceAnalytics calls GET /api/workspace/analytics with query parameters', async () => {
+    it('fetchWorkspaceAnalytics calls GET /api/workspace/analytics with query parameters and include flags', async () => {
       await fetchWorkspaceAnalytics({
         locationId: 'loc-london',
         selectedDate: '2026-11-15',
@@ -793,6 +831,21 @@ describe('apiClient', () => {
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringMatching(
           /\/api\/workspace\/analytics\?locationId=loc-london&selectedDate=2026-11-15&todayDate=2026-11-15&advanceDays=30&userId=usr-sarah$/
+        ),
+        expect.any(Object)
+      );
+
+      await fetchWorkspaceAnalytics({
+        locationId: 'loc-london',
+        includeAvailability: true,
+        includeOccupancy: false,
+        includeColleagues: false,
+        includeUserStats: false,
+      });
+
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(
+          /\/api\/workspace\/analytics\?locationId=loc-london&includeAvailability=true&includeOccupancy=false&includeColleagues=false&includeUserStats=false$/
         ),
         expect.any(Object)
       );
