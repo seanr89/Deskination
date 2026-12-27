@@ -580,4 +580,247 @@ public sealed class QueryPerformanceOptimizationTests(SqlCaptureWebApplicationFa
         Assert.True(desigMap![designatedDesk].IsDesignatedToOther);
         Assert.Equal("Other Person", desigMap[designatedDesk].DesignatedUser);
     }
+
+    [Fact]
+    public async Task GetLocationOccupancyRange_AggregatesInSqlWithGroupByAndDistinctCount()
+    {
+        await factory.EnsureSeededAsync();
+
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var locId = $"loc-occ-sql-{suffix}";
+        var flrId = $"flr-occ-sql-{suffix}";
+        var desk1 = $"dsk-occ-1-{suffix}";
+        var desk2 = $"dsk-occ-2-{suffix}";
+        var deskMaint = $"dsk-occ-m-{suffix}";
+        var day1 = FutureWeekday(20);
+        var day2 = FutureWeekday(21);
+        var day3 = FutureWeekday(22);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            db.Desks.AddRange(
+                new Desk(desk1, $"OC1-{suffix}", "Occ Desk 1", locId, flrId, "zn-1",
+                    DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
+                    ["Monitor"], DeskStatus.Active, new DeskPosition(10, 10)),
+                new Desk(desk2, $"OC2-{suffix}", "Occ Desk 2", locId, flrId, "zn-1",
+                    DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
+                    ["Monitor"], DeskStatus.Active, new DeskPosition(20, 10)),
+                new Desk(deskMaint, $"OCM-{suffix}", "Occ Maint Desk", locId, flrId, "zn-1",
+                    DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
+                    ["Monitor"], DeskStatus.Maintenance, new DeskPosition(30, 10)));
+
+            var now = DateTimeOffset.UtcNow.ToString("O");
+            db.Bookings.AddRange(
+                // Same desk booked morning + afternoon on day1 -> counts as 1 distinct desk
+                new Booking($"bkg-oc-1-{suffix}", desk1, $"OC1-{suffix}", "Occ Desk 1", locId, "Occ HQ", flrId, "Floor 1",
+                    "usr-sarah", "Sarah Chen", "sarah.chen@acme-corp.internal", "Eng", day1, SlotType.Morning, BookingStatus.Confirmed, now),
+                new Booking($"bkg-oc-2-{suffix}", desk1, $"OC1-{suffix}", "Occ Desk 1", locId, "Occ HQ", flrId, "Floor 1",
+                    "usr-marcus", "Marcus Vance", "marcus.vance@acme-corp.internal", "Design", day1, SlotType.Afternoon, BookingStatus.CheckedIn, now),
+                // Cancelled & Rejected on desk2 on day1 -> excluded
+                new Booking($"bkg-oc-3-{suffix}", desk2, $"OC2-{suffix}", "Occ Desk 2", locId, "Occ HQ", flrId, "Floor 1",
+                    "usr-priya", "Priya Patel", "priya.patel@acme-corp.internal", "Infra", day1, SlotType.FullDay, BookingStatus.Cancelled, now),
+                new Booking($"bkg-oc-4-{suffix}", desk2, $"OC2-{suffix}", "Occ Desk 2", locId, "Occ HQ", flrId, "Floor 1",
+                    "usr-david", "David Kim", "david.kim@acme-corp.internal", "Sales", day1, SlotType.FullDay, BookingStatus.Rejected, now),
+                // Both desks booked on day2 -> 2 distinct desks (100%)
+                new Booking($"bkg-oc-5-{suffix}", desk1, $"OC1-{suffix}", "Occ Desk 1", locId, "Occ HQ", flrId, "Floor 1",
+                    "usr-sarah", "Sarah Chen", "sarah.chen@acme-corp.internal", "Eng", day2, SlotType.FullDay, BookingStatus.Confirmed, now),
+                new Booking($"bkg-oc-6-{suffix}", desk2, $"OC2-{suffix}", "Occ Desk 2", locId, "Occ HQ", flrId, "Floor 1",
+                    "usr-marcus", "Marcus Vance", "marcus.vance@acme-corp.internal", "Design", day2, SlotType.Morning, BookingStatus.PendingApproval, now));
+
+            await db.SaveChangesAsync();
+        }
+
+        var client = factory.CreateAuthenticatedClient("sarah.chen@acme-corp.internal", role: "employee");
+
+        factory.SqlCapture.Clear();
+        var res = await client.GetAsync($"/api/locations/{locId}/occupancy/range?startDate={day1}&endDate={day3}");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+        var bookingSelects = factory.SqlCapture.Snapshot().Where(s => IsSelectFromTable(s, "Bookings")).ToList();
+        Assert.Single(bookingSelects);
+        Assert.Contains("GROUP BY", bookingSelects[0], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("COUNT(DISTINCT", bookingSelects[0], StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"Notes\"", bookingSelects[0], StringComparison.Ordinal);
+
+        var occupancy = await res.Content.ReadFromJsonAsync<Dictionary<string, LocationOccupancyResponse>>();
+        Assert.NotNull(occupancy);
+        Assert.Equal(3, occupancy!.Count);
+        Assert.Equal(new LocationOccupancyResponse(Total: 2, Booked: 1, Rate: 50), occupancy[day1]);
+        Assert.Equal(new LocationOccupancyResponse(Total: 2, Booked: 2, Rate: 100), occupancy[day2]);
+        Assert.Equal(new LocationOccupancyResponse(Total: 2, Booked: 0, Rate: 0), occupancy[day3]);
+    }
+
+    [Fact]
+    public async Task GetUserStats_AggregatesInSqlAndMatchesDomainRulesWithExactParity()
+    {
+        await factory.EnsureSeededAsync();
+
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var userId = $"usr-stats-{suffix}";
+        var userEmail = $"stats.{suffix}@acme-corp.internal";
+        var now = DateTimeOffset.UtcNow.ToString("O");
+
+        var seededBookings = new List<Booking>
+        {
+            // Past checked-in (different month)
+            new($"bkg-st-1-{suffix}", "desk-a", "A-101", "Desk Alpha", "loc-london", "London", "flr-1", "Floor 1",
+                userId, "Stats User", userEmail, "Eng", "2026-09-15", SlotType.FullDay, BookingStatus.CheckedIn, now, Notes: "Past note"),
+            // Target month checked-in (same day morning + afternoon -> 1 distinct day)
+            new($"bkg-st-2-{suffix}", "desk-a", "A-101", "Desk Alpha", "loc-london", "London", "flr-1", "Floor 1",
+                userId, "Stats User", userEmail, "Eng", "2026-10-10", SlotType.Morning, BookingStatus.CheckedIn, now),
+            new($"bkg-st-3-{suffix}", "desk-b", "B-202", "Desk Beta", "loc-london", "London", "flr-1", "Floor 1",
+                userId, "Stats User", userEmail, "Eng", "2026-10-10", SlotType.Afternoon, BookingStatus.Confirmed, now),
+            // Target month past confirmed (counts as completed + 1 distinct day)
+            new($"bkg-st-4-{suffix}", "desk-a", "A-101", "Desk Alpha", "loc-london", "London", "flr-1", "Floor 1",
+                userId, "Stats User", userEmail, "Eng", "2026-10-18", SlotType.FullDay, BookingStatus.Confirmed, now),
+            // Target month upcoming confirmed (counts as upcoming + 1 distinct day)
+            new($"bkg-st-5-{suffix}", "desk-a", "A-101", "Desk Alpha", "loc-london", "London", "flr-1", "Floor 1",
+                userId, "Stats User", userEmail, "Eng", "2026-10-28", SlotType.FullDay, BookingStatus.Confirmed, now),
+            // Target month pending approval (counts as pending & active for slot/desk, NOT daysInOfficeThisMonth)
+            new($"bkg-st-6-{suffix}", "desk-b", "B-202", "Desk Beta", "loc-london", "London", "flr-1", "Floor 1",
+                userId, "Stats User", userEmail, "Eng", "2026-10-29", SlotType.FullDay, BookingStatus.PendingApproval, now, ApprovalReason: "Needs view"),
+            // Cancelled & Rejected (excluded from active/slot/desk/daysInOffice)
+            new($"bkg-st-7-{suffix}", "desk-b", "B-202", "Desk Beta", "loc-london", "London", "flr-1", "Floor 1",
+                userId, "Stats User", userEmail, "Eng", "2026-10-12", SlotType.Morning, BookingStatus.Cancelled, now),
+            new($"bkg-st-8-{suffix}", "desk-b", "B-202", "Desk Beta", "loc-london", "London", "flr-1", "Floor 1",
+                userId, "Stats User", userEmail, "Eng", "2026-10-13", SlotType.Morning, BookingStatus.Rejected, now)
+        };
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            db.Users.Add(new User(userId, "Stats User", userEmail, Role.Employee, "Eng", "Dev", "bg-indigo-600"));
+            db.Bookings.AddRange(seededBookings);
+            await db.SaveChangesAsync();
+        }
+
+        var client = factory.CreateAuthenticatedClient(userEmail, role: "employee", uid: userId);
+
+        factory.SqlCapture.Clear();
+        var res = await client.GetAsync($"/api/users/{userId}/stats?referenceDate=2026-10-25&month=2026-10");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+        var bookingSelects = factory.SqlCapture.Snapshot().Where(s => IsSelectFromTable(s, "Bookings")).ToList();
+        Assert.NotEmpty(bookingSelects);
+        foreach (var sql in bookingSelects)
+        {
+            Assert.DoesNotContain("\"Notes\"", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"ApprovalReason\"", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"UserEmail\"", sql, StringComparison.Ordinal);
+        }
+
+        var actual = await res.Content.ReadFromJsonAsync<UserStats>();
+        var expected = BookingDomainRules.ComputeUserStats(seededBookings, "2026-10-25", "2026-10");
+        Assert.Equal(expected, actual);
+
+        // Verify optional sinceDate window parameter
+        var sinceRes = await client.GetAsync($"/api/users/{userId}/stats?referenceDate=2026-10-25&month=2026-10&sinceDate=2026-10-01");
+        Assert.Equal(HttpStatusCode.OK, sinceRes.StatusCode);
+        var sinceActual = await sinceRes.Content.ReadFromJsonAsync<UserStats>();
+        var sinceExpected = BookingDomainRules.ComputeUserStats(
+            seededBookings.Where(b => string.CompareOrdinal(b.Date, "2026-10-01") >= 0).ToList(),
+            "2026-10-25",
+            "2026-10");
+        Assert.Equal(sinceExpected, sinceActual);
+
+        // Invalid sinceDate -> 400 Bad Request
+        var badSinceRes = await client.GetAsync($"/api/users/{userId}/stats?sinceDate=not-a-date");
+        Assert.Equal(HttpStatusCode.BadRequest, badSinceRes.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetWorkspaceAnalytics_SplitsOccupancyAvailabilityAndUserStatsWithoutFullRangeBookingLoad()
+    {
+        await factory.EnsureSeededAsync();
+
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var locId = $"loc-ana-{suffix}";
+        var flrId = $"flr-ana-{suffix}";
+        var desk1 = $"dsk-ana-1-{suffix}";
+        var desk2 = $"dsk-ana-2-{suffix}";
+        var userId = $"usr-ana-{suffix}";
+        var userEmail = $"ana.{suffix}@acme-corp.internal";
+
+        var today = FutureWeekday(30);
+        var tomorrow = FutureWeekday(31);
+        var selected = FutureWeekday(35);
+        var midRange = FutureWeekday(45);
+        var now = DateTimeOffset.UtcNow.ToString("O");
+
+        var userBookings = new List<Booking>
+        {
+            new($"bkg-ana-1-{suffix}", desk1, $"AN1-{suffix}", "Ana Desk 1", locId, "Ana HQ", flrId, "Floor 1",
+                userId, "Ana User", userEmail, "Eng", today, SlotType.Morning, BookingStatus.CheckedIn, now, Notes: "Today note"),
+            new($"bkg-ana-2-{suffix}", desk1, $"AN1-{suffix}", "Ana Desk 1", locId, "Ana HQ", flrId, "Floor 1",
+                userId, "Ana User", userEmail, "Eng", tomorrow, SlotType.Afternoon, BookingStatus.Confirmed, now, Notes: "Tomorrow note"),
+            new($"bkg-ana-3-{suffix}", desk2, $"AN2-{suffix}", "Ana Desk 2", locId, "Ana HQ", flrId, "Floor 1",
+                userId, "Ana User", userEmail, "Eng", selected, SlotType.FullDay, BookingStatus.Confirmed, now, Notes: "Selected note"),
+            new($"bkg-ana-4-{suffix}", desk2, $"AN2-{suffix}", "Ana Desk 2", locId, "Ana HQ", flrId, "Floor 1",
+                userId, "Ana User", userEmail, "Eng", midRange, SlotType.FullDay, BookingStatus.Confirmed, now, Notes: "Mid-range note")
+        };
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            db.Users.Add(new User(userId, "Ana User", userEmail, Role.Employee, "Eng", "Dev", "bg-indigo-600"));
+            db.Desks.AddRange(
+                new Desk(desk1, $"AN1-{suffix}", "Ana Desk 1", locId, flrId, "zn-1",
+                    DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
+                    ["Monitor"], DeskStatus.Active, new DeskPosition(10, 10)),
+                new Desk(desk2, $"AN2-{suffix}", "Ana Desk 2", locId, flrId, "zn-1",
+                    DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
+                    ["Monitor"], DeskStatus.Active, new DeskPosition(20, 10)));
+            db.Bookings.AddRange(userBookings);
+            await db.SaveChangesAsync();
+        }
+
+        var client = factory.CreateAuthenticatedClient(userEmail, role: "employee", uid: userId);
+
+        factory.SqlCapture.Clear();
+        var res = await client.GetAsync(
+            $"/api/workspace/analytics?locationId={locId}&todayDate={today}&selectedDate={selected}&advanceDays=30&userId={userId}");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+        var sqls = factory.SqlCapture.Snapshot();
+
+        // No designated desks on this location -> 0 Users table queries
+        Assert.DoesNotContain(sqls, s => IsSelectFromTable(s, "Users"));
+
+        var bookingSelects = sqls.Where(s => IsSelectFromTable(s, "Bookings")).ToList();
+        // Occupancy range query uses GROUP BY + COUNT(DISTINCT)
+        Assert.Contains(bookingSelects, s =>
+            s.Contains("GROUP BY", StringComparison.OrdinalIgnoreCase) &&
+            s.Contains("COUNT(DISTINCT", StringComparison.OrdinalIgnoreCase));
+
+        // Any query selecting full Booking columns (e.g. "Notes") must be scoped to colleagueDates (IN), NOT a >= / <= date range
+        var fullBookingSelects = bookingSelects.Where(s => s.Contains("\"Notes\"", StringComparison.Ordinal)).ToList();
+        Assert.Single(fullBookingSelects);
+        Assert.DoesNotContain(">=", fullBookingSelects[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("<=", fullBookingSelects[0], StringComparison.Ordinal);
+
+        var analytics = await res.Content.ReadFromJsonAsync<WorkspaceAnalyticsResponse>();
+        Assert.NotNull(analytics);
+
+        // Occupancy reflects midRange day +15 (50%) as well as today/tomorrow/selected
+        Assert.Equal(new LocationOccupancyResponse(Total: 2, Booked: 1, Rate: 50), analytics!.OccupancyByDate[today]);
+        Assert.Equal(new LocationOccupancyResponse(Total: 2, Booked: 1, Rate: 50), analytics.OccupancyByDate[tomorrow]);
+        Assert.Equal(new LocationOccupancyResponse(Total: 2, Booked: 1, Rate: 50), analytics.OccupancyByDate[selected]);
+        Assert.Equal(new LocationOccupancyResponse(Total: 2, Booked: 1, Rate: 50), analytics.OccupancyByDate[midRange]);
+
+        // Availability reflects today (morning booked on desk1), tomorrow (afternoon booked on desk1), selected (full day on desk2)
+        Assert.False(analytics.AvailabilityByDate[today][desk1].Morning);
+        Assert.True(analytics.AvailabilityByDate[today][desk1].Afternoon);
+        Assert.True(analytics.AvailabilityByDate[tomorrow][desk1].Morning);
+        Assert.False(analytics.AvailabilityByDate[tomorrow][desk1].Afternoon);
+        Assert.False(analytics.AvailabilityByDate[selected][desk2].FullDay);
+
+        // Colleagues populated for today and selected
+        Assert.Single(analytics.ColleaguesByDate[today]);
+        Assert.Single(analytics.ColleaguesByDate[selected]);
+
+        // UserStats matches in-memory BookingDomainRules.ComputeUserStats
+        var expectedStats = BookingDomainRules.ComputeUserStats(userBookings, today, today[..7]);
+        Assert.Equal(expectedStats, analytics.UserStats);
+    }
 }

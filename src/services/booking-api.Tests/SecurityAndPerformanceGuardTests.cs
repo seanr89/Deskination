@@ -399,6 +399,31 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
         Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
     }
 
+    [Fact]
+    public void AnalyticsAndStatsEndpoints_PushAggregationsToSqlInsteadOfMaterializingBookings()
+    {
+        var apiRoot = LocateBookingApiDirectory();
+
+        var usersStatsBody = ExtractMapHandlerBody(
+            File.ReadAllText(Path.Combine(apiRoot, "Endpoints", "UsersEndpoints.cs")),
+            "group.MapGet(\"/{id}/stats\"");
+        Assert.Contains("BookingAnalyticsQueries.ComputeUserStatsAsync(", usersStatsBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("ToListAsync(", usersStatsBody, StringComparison.Ordinal);
+
+        var occupancyRangeBody = ExtractMapHandlerBody(
+            File.ReadAllText(Path.Combine(apiRoot, "Endpoints", "LocationsEndpoints.cs")),
+            "group.MapGet(\"/{id}/occupancy/range\"");
+        Assert.Contains("BookingAnalyticsQueries.GetBookedDeskCountsByDateAsync(", occupancyRangeBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("ToListAsync(", occupancyRangeBody, StringComparison.Ordinal);
+
+        var workspaceAnalyticsBody = ExtractMapHandlerBody(
+            File.ReadAllText(Path.Combine(apiRoot, "Endpoints", "WorkspaceEndpoints.cs")),
+            "group.MapGet(\"/analytics\"");
+        Assert.Contains("BookingAnalyticsQueries.GetBookedDeskCountsByDateAsync(", workspaceAnalyticsBody, StringComparison.Ordinal);
+        Assert.Contains("BookingAnalyticsQueries.ComputeUserStatsAsync(", workspaceAnalyticsBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("ComputeUserStats(", workspaceAnalyticsBody, StringComparison.Ordinal);
+    }
+
     private static string ExtractMapHandlerBody(string fileContent, string mapSignature)
     {
         var start = fileContent.IndexOf(mapSignature, StringComparison.Ordinal);
