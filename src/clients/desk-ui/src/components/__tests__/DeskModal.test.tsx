@@ -5,9 +5,16 @@ import { DeskModal } from '../DeskModal';
 import * as DeskBookingContext from '../../context/DeskBookingContext';
 import type { Booking, Desk, Location, User } from '../../types/deskBooking';
 
-vi.mock('../../context/DeskBookingContext', () => ({
-  useDeskBooking: vi.fn(),
-}));
+vi.mock('../../context/DeskBookingContext', () => {
+  const useDeskBooking = vi.fn();
+  return {
+    useDeskBooking,
+    useWorkspaceSelection: useDeskBooking,
+    useWorkspaceDataContext: useDeskBooking,
+    useWorkspaceAnalyticsContext: useDeskBooking,
+    useWorkspaceActions: useDeskBooking,
+  };
+});
 
 const employeeUser: User = {
   id: 'usr-emp-1',
@@ -105,6 +112,10 @@ function createDeskContextMock(
     })),
     getLocationOccupancy: vi.fn(),
     getColleaguesInOfficeToday: vi.fn(() => []),
+    ensureUsersLoaded: vi.fn(async () => {}),
+    ensureUserStats: vi.fn(),
+    ensureDateAvailability: vi.fn(),
+    ensureColleagues: vi.fn(),
     isHydrating: false,
     bookingsTotalCount: 0,
     bookingsHasMore: false,

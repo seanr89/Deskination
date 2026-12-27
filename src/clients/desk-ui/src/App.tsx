@@ -1,5 +1,9 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { DeskBookingProvider, useDeskBooking } from './context/DeskBookingContext';
+import {
+  DeskBookingProvider,
+  useWorkspaceActions,
+  useWorkspaceDataContext,
+} from './context/DeskBookingContext';
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './hooks/useAuth';
 import { Header, type WorkspaceView } from './components/Header';
@@ -27,7 +31,8 @@ function MainApp() {
   const [unauthScreen, setUnauthScreen] = useState<'welcome' | 'auth'>('welcome');
   const [authInitialTab, setAuthInitialTab] = useState<AuthScreenTab>('signin');
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
-  const { locations, isHydrating, apiError, clearApiError, refreshWorkspace } = useDeskBooking();
+  const { locations, isHydrating, apiError } = useWorkspaceDataContext();
+  const { clearApiError, refreshWorkspace } = useWorkspaceActions();
   const { isAuthenticated, isLoading } = useAuth();
 
   if (isLoading) {

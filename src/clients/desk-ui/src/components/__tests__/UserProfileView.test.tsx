@@ -6,9 +6,16 @@ import * as DeskBookingContext from '../../context/DeskBookingContext';
 import * as AuthHook from '../../hooks/useAuth';
 import type { Location, User, UserStats } from '../../types/deskBooking';
 
-vi.mock('../../context/DeskBookingContext', () => ({
-  useDeskBooking: vi.fn(),
-}));
+vi.mock('../../context/DeskBookingContext', () => {
+  const useDeskBooking = vi.fn();
+  return {
+    useDeskBooking,
+    useWorkspaceSelection: useDeskBooking,
+    useWorkspaceDataContext: useDeskBooking,
+    useWorkspaceAnalyticsContext: useDeskBooking,
+    useWorkspaceActions: useDeskBooking,
+  };
+});
 
 vi.mock('../../hooks/useAuth', () => ({
   useAuth: vi.fn(),
@@ -117,6 +124,10 @@ function createDeskContextMock(
     })),
     getLocationOccupancy: vi.fn(() => ({ total: 0, booked: 0, rate: 0 })),
     getColleaguesInOfficeToday: vi.fn(() => []),
+    ensureUsersLoaded: vi.fn(async () => {}),
+    ensureUserStats: vi.fn(),
+    ensureDateAvailability: vi.fn(),
+    ensureColleagues: vi.fn(),
     isHydrating: false,
     bookingsTotalCount: 0,
     bookingsHasMore: false,

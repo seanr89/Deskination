@@ -1,5 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { useDeskBooking } from '../context/DeskBookingContext';
+import {
+  useWorkspaceActions,
+  useWorkspaceAnalyticsContext,
+  useWorkspaceDataContext,
+  useWorkspaceSelection,
+} from '../context/DeskBookingContext';
 import { Desk, SlotType, DeskType, Floor, DeskAllocationType } from '../types/deskBooking';
 import { getTodayIsoDate, formatIsoDate } from '../utils/dateUtils';
 import { hasAdminAccess } from '../utils/roleUtils';
@@ -34,24 +39,19 @@ import {
 } from 'lucide-react';
 
 export const BookDeskView: React.FC = () => {
+  const { locations, desks, currentUser, bookings, isHydrating } = useWorkspaceDataContext();
   const {
-    locations,
     currentLocationId,
     setCurrentLocationId,
     currentFloorId,
     setCurrentFloorId,
-    desks,
     selectedDate,
     setSelectedDate,
     selectedSlot,
     setSelectedSlot,
-    getDeskAvailability,
-    getLocationOccupancy,
-    currentUser,
-    bookings,
-    isHydrating,
-    refreshWorkspace
-  } = useDeskBooking();
+  } = useWorkspaceSelection();
+  const { getDeskAvailability, getLocationOccupancy } = useWorkspaceAnalyticsContext();
+  const { refreshWorkspace } = useWorkspaceActions();
 
   const [viewMode, setViewMode] = useState<'map' | 'grid' | 'calendar'>('map');
   const [previousViewMode, setPreviousViewMode] = useState<'map' | 'grid'>('map');

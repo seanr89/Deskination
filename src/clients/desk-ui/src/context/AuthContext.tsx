@@ -23,22 +23,41 @@ import {
   mapFirebaseUserToWorkspaceUser,
   mapFirebaseAuthError,
 } from '../services/authService';
-import { useDeskBooking } from './DeskBookingContext';
+import {
+  useWorkspaceDataContext,
+  useWorkspaceActions,
+} from './DeskBookingContext';
+import { fetchCurrentUser } from '../services/apiClient';
 import type {
   AuthContextValue,
   AuthErrorDetails,
   FirebaseClientConfig,
   SignInCredentials,
   SignUpCredentials,
+  UserProfileMetadata,
 } from '../types/auth';
 import type { User as WorkspaceUser } from '../types/deskBooking';
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+function isSameWorkspaceProfile(a: WorkspaceUser, b: WorkspaceUser): boolean {
+  return (
+    a.id === b.id &&
+    a.email.trim().toLowerCase() === b.email.trim().toLowerCase() &&
+    a.name === b.name &&
+    a.department === b.department &&
+    a.jobTitle === b.jobTitle &&
+    a.avatarColor === b.avatarColor &&
+    a.role === b.role
+  );
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { users, currentUser, upsertUser } = useDeskBooking();
+  const { users, currentUser } = useWorkspaceDataContext();
+  const { upsertUser } = useWorkspaceActions();
   const usersRef = useRef<WorkspaceUser[]>(users);
   usersRef.current = users;
+  const syncSeqRef = useRef<number>(0);
 
   const [isFirebaseConfigured, setIsFirebaseConfigured] = useState<boolean>(() =>
     hasFirebaseConfig()
@@ -49,6 +68,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(() => hasFirebaseConfig());
   const [error, setError] = useState<AuthErrorDetails | null>(null);
   const [configVersion, setConfigVersion] = useState(0);
+
+  const syncWorkspaceProfile = useCallback(
+    async (
+      fbUser: FirebaseUser,
+      tokenRes: IdTokenResult | null,
+      overrideMeta?: UserProfileMetadata
+    ): Promise<WorkspaceUser> => {
+      const seq = ++syncSeqRef.current;
+      const normalizedEmail = (fbUser.email || '').trim().toLowerCase();
+      const existingMatch = usersRef.current.find(
+        u => u.email.trim().toLowerCase() === normalizedEmail
+      );
+
+      let remoteMe: WorkspaceUser | null = null;
+      if (!existingMatch && !overrideMeta) {
+        try {
+          remoteMe = await fetchCurrentUser();
+        } catch {
+          // Offline or brand-new user; fall back to Firebase profile mapping
+          remoteMe = null;
+        }
+      }
+
+      const candidateUsers = remoteMe
+        ? [...usersRef.current, remoteMe]
+        : usersRef.current;
+      const mapped = mapFirebaseUserToWorkspaceUser(
+        fbUser,
+        candidateUsers,
+        tokenRes,
+        overrideMeta
+      );
+
+      if (seq === syncSeqRef.current) {
+        if (remoteMe && isSameWorkspaceProfile(mapped, remoteMe)) {
+          upsertUser(remoteMe, { skipPersist: true });
+        } else {
+          upsertUser(mapped);
+        }
+      }
+
+      return mapped;
+    },
+    [upsertUser]
+  );
 
   // Subscribe to Firebase Auth state changes when Firebase is configured
   useEffect(() => {
@@ -70,8 +134,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIdToken(tokenRes?.token || null);
 
       if (fbUser) {
-        const mapped = mapFirebaseUserToWorkspaceUser(fbUser, usersRef.current, tokenRes);
-        upsertUser(mapped);
+        void syncWorkspaceProfile(fbUser, tokenRes);
+      } else {
+        syncSeqRef.current += 1;
       }
 
       setIsLoading(false);
@@ -80,7 +145,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       unsubscribe();
     };
-  }, [configVersion, upsertUser]);
+  }, [configVersion, syncWorkspaceProfile]);
 
   const signIn = useCallback(
     async (credentials: SignInCredentials): Promise<WorkspaceUser> => {
@@ -88,12 +153,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const { firebaseUser: fbUser, tokenResult: tokenRes } =
           await signInWithEmail(credentials);
-        const mapped = mapFirebaseUserToWorkspaceUser(fbUser, usersRef.current, tokenRes);
         setFirebaseUser(fbUser);
         setTokenResult(tokenRes);
         setIdToken(tokenRes.token);
-        upsertUser(mapped);
-        return mapped;
+        return await syncWorkspaceProfile(fbUser, tokenRes);
       } catch (err) {
         const mappedError = (err as AuthErrorDetails)?.code
           ? (err as AuthErrorDetails)
@@ -102,7 +165,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw mappedError;
       }
     },
-    [upsertUser]
+    [syncWorkspaceProfile]
   );
 
   const signUp = useCallback(
@@ -114,17 +177,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           tokenResult: tokenRes,
           metadata,
         } = await signUpWithEmail(credentials);
-        const mapped = mapFirebaseUserToWorkspaceUser(
-          fbUser,
-          usersRef.current,
-          tokenRes,
-          metadata
-        );
         setFirebaseUser(fbUser);
         setTokenResult(tokenRes);
         setIdToken(tokenRes.token);
-        upsertUser(mapped);
-        return mapped;
+        return await syncWorkspaceProfile(fbUser, tokenRes, metadata);
       } catch (err) {
         const mappedError = (err as AuthErrorDetails)?.code
           ? (err as AuthErrorDetails)
@@ -133,11 +189,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw mappedError;
       }
     },
-    [upsertUser]
+    [syncWorkspaceProfile]
   );
 
   const signOut = useCallback(async (): Promise<void> => {
     setError(null);
+    syncSeqRef.current += 1;
     if (isFirebaseConfigured) {
       await signOutFirebaseUser();
     }

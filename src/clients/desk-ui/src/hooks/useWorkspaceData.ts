@@ -94,8 +94,13 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
 
   const inFlightHydrationRef = useRef<Promise<void> | null>(null);
   const hydrationAbortControllerRef = useRef<AbortController | null>(null);
+  const inFlightUsersLoadRef = useRef<Promise<void> | null>(null);
+  const usersLoadAbortRef = useRef<AbortController | null>(null);
+  const usersLoadedRef = useRef<boolean>(false);
   const lastHydratedUidRef = useRef<string | null>(null);
   const lastSyncedUserSignatureRef = useRef<string | null>(null);
+  const currentUserRef = useRef<User>(currentUser);
+  currentUserRef.current = currentUser;
 
   const bumpDataVersion = useCallback(() => {
     setDataVersion(v => v + 1);
@@ -148,8 +153,8 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
       try {
         const startDate = getBookingsLookbackIsoDate(getTodayIsoDate());
         setBookingsHydrationStartDate(startDate);
-        const [remoteUsers, remoteLocations, remoteDesks, remoteBookingsPage] = await Promise.all([
-          drainOffsetPages(params => fetchUsersPage(params, { signal }), signal),
+        const shouldRefreshUsers = usersLoadedRef.current;
+        const [remoteLocations, remoteDesks, remoteBookingsPage, remoteUsers] = await Promise.all([
           fetchLocations({ signal }),
           drainOffsetPages(params => fetchDesksPage(params, { signal }), signal),
           fetchBookingsPage(
@@ -159,13 +164,18 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
             },
             { signal }
           ),
+          shouldRefreshUsers
+            ? drainOffsetPages(params => fetchUsersPage(params, { signal }), signal)
+            : Promise.resolve<User[] | null>(null),
         ]);
 
         if (signal.aborted) {
           return;
         }
 
-        setUsers(remoteUsers);
+        if (remoteUsers !== null) {
+          setUsers(remoteUsers);
+        }
         setLocations(remoteLocations);
         setDesks(remoteDesks);
         setBookings(remoteBookingsPage.items);
@@ -206,6 +216,55 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
     return task;
   }, [bumpDataVersion]);
 
+  const ensureUsersLoaded = useCallback(async () => {
+    if (usersLoadedRef.current) {
+      return;
+    }
+    if (inFlightUsersLoadRef.current) {
+      return inFlightUsersLoadRef.current;
+    }
+
+    const controller = new AbortController();
+    usersLoadAbortRef.current = controller;
+    const { signal } = controller;
+
+    const task = (async () => {
+      try {
+        const token = await getCurrentIdToken();
+        if (!token || signal.aborted) {
+          return;
+        }
+
+        const remoteUsers = await drainOffsetPages(
+          params => fetchUsersPage(params, { signal }),
+          signal
+        );
+
+        if (signal.aborted) {
+          return;
+        }
+
+        setUsers(remoteUsers);
+        usersLoadedRef.current = true;
+      } catch (err) {
+        if (signal.aborted || isAbortError(err)) {
+          return;
+        }
+        setApiError(
+          extractApiErrorMessage(err, 'Unable to load workspace users from booking-api.')
+        );
+      } finally {
+        if (usersLoadAbortRef.current === controller) {
+          usersLoadAbortRef.current = null;
+          inFlightUsersLoadRef.current = null;
+        }
+      }
+    })();
+
+    inFlightUsersLoadRef.current = task;
+    return task;
+  }, []);
+
   const loadMoreBookings = useCallback(async () => {
     if (!bookingsHasMore || !bookingsNextCursor || isLoadingMoreBookings) {
       return;
@@ -241,8 +300,18 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
     const unsubscribe = subscribeToAuthChanges(fbUser => {
       if (!fbUser) {
         hydrationAbortControllerRef.current?.abort();
+        usersLoadAbortRef.current?.abort();
         lastHydratedUidRef.current = null;
         lastSyncedUserSignatureRef.current = null;
+        usersLoadedRef.current = false;
+        inFlightUsersLoadRef.current = null;
+        setCurrentUser(EMPTY_USER);
+        setUsers([]);
+        setBookings([]);
+        setBookingsTotalCount(0);
+        setBookingsHasMore(false);
+        setBookingsNextCursor(null);
+        setApiError(null);
         return;
       }
 
@@ -254,11 +323,14 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
     return () => {
       unsubscribe();
       hydrationAbortControllerRef.current?.abort();
+      usersLoadAbortRef.current?.abort();
     };
   }, [hydrateFromBackend]);
 
   const upsertUser = useCallback(
-    (user: User) => {
+    (user: User, options?: { skipPersist?: boolean }) => {
+      const previousUser = currentUserRef.current;
+
       setUsers(prev => {
         const idx = prev.findIndex(
           u => u.id === user.id || u.email.toLowerCase() === user.email.toLowerCase()
@@ -282,6 +354,13 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
         avatarColor: user.avatarColor,
         role: user.role,
       });
+
+      if (options?.skipPersist) {
+        if (!isCustomUserCreate) {
+          lastSyncedUserSignatureRef.current = syncSignature;
+        }
+        return;
+      }
 
       if (!isCustomUserCreate && lastSyncedUserSignatureRef.current === syncSignature) {
         return;
@@ -321,7 +400,16 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
             return next;
           });
           setCurrentUser(saved);
-          bumpDataVersion();
+
+          const hasMaterialAnalyticsChange =
+            isCustomUserCreate ||
+            saved.id !== previousUser.id ||
+            saved.role !== previousUser.role ||
+            saved.department !== previousUser.department;
+
+          if (hasMaterialAnalyticsChange) {
+            bumpDataVersion();
+          }
         }
       });
     },
@@ -331,6 +419,7 @@ export function useWorkspaceData(props: Omit<DeskBookingProviderProps, 'children
   return {
     users,
     setUsers,
+    ensureUsersLoaded,
     currentUser,
     setCurrentUser,
     upsertUser,

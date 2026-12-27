@@ -1,5 +1,5 @@
 import React from 'react';
-import { useDeskBooking } from '../context/DeskBookingContext';
+import { useWorkspaceDataContext } from '../context/DeskBookingContext';
 import { useAuth } from '../hooks/useAuth';
 import { Building2, User, Shield, LogOut, KeyRound } from 'lucide-react';
 import { isOwnerRole } from '../utils/roleUtils';
@@ -12,7 +12,7 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
-  const { currentUser } = useDeskBooking();
+  const { currentUser } = useWorkspaceDataContext();
   const { signOut } = useAuth();
 
   return (

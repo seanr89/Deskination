@@ -1,5 +1,9 @@
-import React, { useState, useMemo } from 'react';
-import { useDeskBooking } from '../context/DeskBookingContext';
+import React, { useEffect, useState, useMemo } from 'react';
+import {
+  useWorkspaceActions,
+  useWorkspaceDataContext,
+  useWorkspaceSelection,
+} from '../context/DeskBookingContext';
 import { Location, Desk, Booking, DeskType, Floor, DeskAllocationType } from '../types/deskBooking';
 import { SEARCH_DEBOUNCE_MS } from '../utils/searchUtils';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
@@ -39,23 +43,30 @@ export const AdminConsole: React.FC = () => {
     currentUser,
     users,
     locations,
-    addLocation,
-    updateLocation,
-    deleteLocation,
     desks,
-    addDesk,
-    updateDesk,
-    deleteDesk,
     bookings,
     bookingsTotalCount,
     bookingsHasMore,
     isLoadingMoreBookings,
+  } = useWorkspaceDataContext();
+  const { selectedDate } = useWorkspaceSelection();
+  const {
+    ensureUsersLoaded,
+    addLocation,
+    updateLocation,
+    deleteLocation,
+    addDesk,
+    updateDesk,
+    deleteDesk,
     loadMoreBookings,
     cancelBooking,
     approveBookingRequest,
     rejectBookingRequest,
-    selectedDate
-  } = useDeskBooking();
+  } = useWorkspaceActions();
+
+  useEffect(() => {
+    void ensureUsersLoaded();
+  }, [ensureUsersLoaded]);
 
   const [activeTab, setActiveTab] = useState<'bookings' | 'approvals' | 'desks' | 'locations' | 'layout' | 'analytics'>('bookings');
   const [layoutLocId, setLayoutLocId] = useState(locations[0]?.id || '');

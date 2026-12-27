@@ -1,5 +1,10 @@
-import React, { useState } from 'react';
-import { useDeskBooking } from '../context/DeskBookingContext';
+import React, { useEffect, useState } from 'react';
+import {
+  useWorkspaceActions,
+  useWorkspaceAnalyticsContext,
+  useWorkspaceDataContext,
+  useWorkspaceSelection,
+} from '../context/DeskBookingContext';
 import { Booking, SlotType, Desk } from '../types/deskBooking';
 import { downloadCalendarEvent } from '../utils/calendarExport';
 import { getTodayIsoDate, formatIsoDate } from '../utils/dateUtils';
@@ -34,21 +39,35 @@ interface EmployeeDashboardProps {
 }
 
 export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ onNavigateToBooking }) => {
-  const { 
-    currentUser, 
-    bookings, 
-    cancelBooking, 
-    checkInBooking, 
-    getUserStats, 
-    locations, 
-    currentLocationId,
-    setCurrentLocationId,
+  const { currentUser, bookings, locations, desks } = useWorkspaceDataContext();
+  const { currentLocationId, setCurrentLocationId } = useWorkspaceSelection();
+  const {
+    getUserStats,
     getLocationOccupancy,
     getColleaguesInOfficeToday,
-    desks,
-    bookDesk,
-    getDeskAvailability
-  } = useDeskBooking();
+    getDeskAvailability,
+    ensureUserStats,
+    ensureDateAvailability,
+    ensureColleagues,
+  } = useWorkspaceAnalyticsContext();
+  const { cancelBooking, checkInBooking, bookDesk } = useWorkspaceActions();
+
+  useEffect(() => {
+    if (currentUser.id) {
+      ensureUserStats(currentUser.id);
+    }
+  }, [currentUser.id, ensureUserStats]);
+
+  useEffect(() => {
+    if (!currentLocationId) return;
+    const today = getTodayIsoDate();
+    const tomorrowObj = new Date(`${today}T00:00:00`);
+    tomorrowObj.setDate(tomorrowObj.getDate() + 1);
+    const tomorrow = formatIsoDate(tomorrowObj);
+    ensureColleagues(currentLocationId, today);
+    ensureDateAvailability(currentLocationId, today);
+    ensureDateAvailability(currentLocationId, tomorrow);
+  }, [currentLocationId, ensureColleagues, ensureDateAvailability]);
 
   const [historyFilter, setHistoryFilter] = useState<'all' | 'completed' | 'cancelled' | 'rejected'>('all');
   const [successToast, setSuccessToast] = useState<string | null>(null);

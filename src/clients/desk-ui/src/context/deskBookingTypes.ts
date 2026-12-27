@@ -33,22 +33,44 @@ export interface SaveFloorLayoutParams {
   elements?: FloorElement[];
 }
 
-export interface DeskBookingContextType {
-  users: User[];
-  currentUser: User;
-  setCurrentUser: (user: User) => void;
-  upsertUser: (user: User) => void;
-  locations: Location[];
+export interface WorkspaceSelectionContextType {
   currentLocationId: string;
   setCurrentLocationId: (id: string) => void;
   currentFloorId: string;
   setCurrentFloorId: (id: string) => void;
-  desks: Desk[];
-  bookings: Booking[];
   selectedDate: string;
   setSelectedDate: (date: string) => void;
   selectedSlot: SlotType;
   setSelectedSlot: (slot: SlotType) => void;
+}
+
+export interface WorkspaceDataContextType {
+  users: User[];
+  currentUser: User;
+  locations: Location[];
+  desks: Desk[];
+  bookings: Booking[];
+  isHydrating: boolean;
+  bookingsTotalCount: number;
+  bookingsHasMore: boolean;
+  isLoadingMoreBookings: boolean;
+  apiError: string | null;
+}
+
+export interface WorkspaceAnalyticsContextType {
+  getUserStats: (userId: string) => UserStats;
+  getDeskAvailability: (deskId: string, date: string) => SlotAvailability;
+  getLocationOccupancy: (locationId: string, date: string) => LocationOccupancy;
+  getColleaguesInOfficeToday: (locationId: string, date: string) => Booking[];
+  ensureUserStats: (userId: string) => void;
+  ensureDateAvailability: (locationId: string, date: string) => void;
+  ensureColleagues: (locationId: string, date: string) => void;
+}
+
+export interface WorkspaceActionsContextType {
+  setCurrentUser: (user: User) => void;
+  upsertUser: (user: User, options?: { skipPersist?: boolean }) => void;
+  ensureUsersLoaded: () => Promise<void>;
 
   // Actions
   bookDesk: (
@@ -98,25 +120,20 @@ export interface DeskBookingContextType {
   ) => void;
   saveFloorLayout: (params: SaveFloorLayoutParams) => Promise<boolean>;
 
-  // Analytics & Availability
-  getUserStats: (userId: string) => UserStats;
-  getDeskAvailability: (deskId: string, date: string) => SlotAvailability;
-  getLocationOccupancy: (locationId: string, date: string) => LocationOccupancy;
-  getColleaguesInOfficeToday: (locationId: string, date: string) => Booking[];
-
   // Hydration & API status
-  isHydrating: boolean;
-  bookingsTotalCount: number;
-  bookingsHasMore: boolean;
-  isLoadingMoreBookings: boolean;
   loadMoreBookings: () => Promise<void>;
-  apiError: string | null;
   clearApiError: () => void;
   refreshWorkspace: () => Promise<void>;
 
   // Reset
   resetToDefaults: () => void;
 }
+
+export interface DeskBookingContextType
+  extends WorkspaceSelectionContextType,
+    WorkspaceDataContextType,
+    WorkspaceAnalyticsContextType,
+    WorkspaceActionsContextType {}
 
 export interface DeskBookingProviderProps {
   children: React.ReactNode;

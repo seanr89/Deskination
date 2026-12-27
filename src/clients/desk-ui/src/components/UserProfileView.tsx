@@ -1,5 +1,9 @@
-import React from 'react';
-import { useDeskBooking } from '../context/DeskBookingContext';
+import React, { useEffect } from 'react';
+import {
+  useWorkspaceAnalyticsContext,
+  useWorkspaceDataContext,
+  useWorkspaceSelection,
+} from '../context/DeskBookingContext';
 import { useAuth } from '../hooks/useAuth';
 import {
   User as UserIcon,
@@ -41,8 +45,16 @@ interface UserProfileViewProps {
 export const UserProfileView: React.FC<UserProfileViewProps> = ({
   onOpenCookiePreferences,
 }) => {
-  const { currentUser, locations, currentLocationId, getUserStats } = useDeskBooking();
+  const { currentUser, locations } = useWorkspaceDataContext();
+  const { currentLocationId } = useWorkspaceSelection();
+  const { getUserStats, ensureUserStats } = useWorkspaceAnalyticsContext();
   const { firebaseUser, signOut } = useAuth();
+
+  useEffect(() => {
+    if (currentUser.id) {
+      ensureUserStats(currentUser.id);
+    }
+  }, [currentUser.id, ensureUserStats]);
 
   const isOwner = isOwnerRole(currentUser.role);
   const isAdmin = hasAdminAccess(currentUser.role);

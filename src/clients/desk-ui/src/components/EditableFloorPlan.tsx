@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Desk, Floor, FloorElement, DeskType } from '../types/deskBooking';
-import { useDeskBooking } from '../context/DeskBookingContext';
+import { useWorkspaceActions } from '../context/DeskBookingContext';
 import { computeFloorLayoutDiff } from '../utils/floorLayoutDiff';
 import { 
   Move, 
@@ -35,7 +35,7 @@ export const EditableFloorPlan: React.FC<EditableFloorPlanProps> = ({
   onClose,
   onSaved
 }) => {
-  const { saveFloorLayout } = useDeskBooking();
+  const { saveFloorLayout } = useWorkspaceActions();
 
   // Local state for desks and elements before saving
   const [localDesks, setLocalDesks] = useState<Desk[]>(() => {

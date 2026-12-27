@@ -1,11 +1,21 @@
-import React, { useState } from 'react';
-import { useDeskBooking } from '../context/DeskBookingContext';
+import React, { useEffect, useState } from 'react';
+import {
+  useWorkspaceActions,
+  useWorkspaceDataContext,
+  useWorkspaceSelection,
+} from '../context/DeskBookingContext';
 import { SEARCH_DEBOUNCE_MS } from '../utils/searchUtils';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { Search, MapPin, Building2, User as UserIcon, Monitor, Calendar } from 'lucide-react';
 
 export const OfficeDirectory: React.FC = () => {
-  const { locations, desks, users, bookings, selectedDate } = useDeskBooking();
+  const { locations, desks, users, bookings } = useWorkspaceDataContext();
+  const { selectedDate } = useWorkspaceSelection();
+  const { ensureUsersLoaded } = useWorkspaceActions();
+
+  useEffect(() => {
+    void ensureUsersLoaded();
+  }, [ensureUsersLoaded]);
   const [tab, setTab] = useState<'colleagues' | 'desks'>('colleagues');
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
