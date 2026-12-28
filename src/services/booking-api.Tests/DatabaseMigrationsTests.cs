@@ -63,6 +63,9 @@ public sealed class DatabaseMigrationsTests
         Assert.Contains("IX_Bookings_Date_CreatedAt_Id_Desc", script);
         Assert.Contains("CREATE EXTENSION IF NOT EXISTS pg_trgm", script);
         Assert.Contains("ALTER COLUMN \"Equipment\" TYPE text[]", script);
+        Assert.Contains("USING deskination_json_text_to_text_array(\"Equipment\")", script);
+        Assert.Contains("DROP FUNCTION IF EXISTS deskination_json_text_to_text_array(text)", script);
+        Assert.DoesNotContain("USING COALESCE(", script);
         Assert.Contains("deskination_equipment_text", script);
         Assert.Contains("IX_Users_Department_Lower", script);
         Assert.Contains("IX_Desks_Equipment_Trgm", script);

@@ -26,12 +26,28 @@ namespace BookingApi.Data.Migrations
                               AND column_name = 'Equipment'
                               AND data_type <> 'ARRAY'
                         ) THEN
+                            CREATE OR REPLACE FUNCTION deskination_json_text_to_text_array(raw text)
+                            RETURNS text[]
+                            LANGUAGE sql
+                            AS $fn$
+                                SELECT CASE
+                                    WHEN raw IS NULL OR btrim(raw) = '' THEN ARRAY[]::text[]
+                                    WHEN jsonb_typeof(raw::jsonb) = 'array' THEN COALESCE(
+                                        (
+                                            SELECT array_agg(elem ORDER BY ord)
+                                            FROM jsonb_array_elements_text(raw::jsonb) WITH ORDINALITY AS t(elem, ord)
+                                        ),
+                                        ARRAY[]::text[]
+                                    )
+                                    ELSE ARRAY[]::text[]
+                                END;
+                            $fn$;
+
                             ALTER TABLE "Desks"
                             ALTER COLUMN "Equipment" TYPE text[]
-                            USING COALESCE(
-                                (SELECT array_agg(elem) FROM jsonb_array_elements_text("Equipment"::jsonb) AS elem),
-                                ARRAY[]::text[]
-                            );
+                            USING deskination_json_text_to_text_array("Equipment");
+
+                            DROP FUNCTION IF EXISTS deskination_json_text_to_text_array(text);
                         END IF;
                     END $$;
                     """);
