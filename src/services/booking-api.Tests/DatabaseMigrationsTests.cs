@@ -77,6 +77,58 @@ public sealed class DatabaseMigrationsTests
         Assert.Contains("IX_Bookings_UserId_Date_Analytics", script);
         Assert.Contains("INCLUDE (\"Status\", \"DeskId\", \"Slot\")", script);
         Assert.Contains("INCLUDE (\"Status\", \"DeskId\", \"DeskCode\", \"DeskName\", \"Slot\")", script);
+        Assert.Contains("IX_Users_Role", script);
+        Assert.Contains("IX_Desks_DesignatedUserId", script);
+        Assert.Contains("IX_Desks_LocationId_Status", script);
+        Assert.Contains("IX_Bookings_DeskId_Date_Active", script);
+        Assert.Contains("IX_Bookings_UserId_Date_Active", script);
+        Assert.Contains("IX_Bookings_LocationId_Date_Active", script);
+        Assert.Contains("IX_Bookings_LocationId_FloorId_Date_Active", script);
+        Assert.Contains("IX_Bookings_PendingApproval_Date_CreatedAt", script);
+    }
+
+    [Fact]
+    public void DeskinationDbContext_PostgreSqlActiveBookingQueries_MatchPartialIndexPredicates()
+    {
+        using var db = new DeskinationDbContextFactory().CreateDbContext([]);
+
+        var activeBookingsSql = db.Bookings
+            .AsNoTracking()
+            .Where(b =>
+                b.LocationId == "loc-london" &&
+                b.FloorId == "flr-ldn-4" &&
+                b.Date == "2026-10-25" &&
+                b.Status != BookingStatus.Cancelled &&
+                b.Status != BookingStatus.Rejected)
+            .ToQueryString();
+
+        Assert.Contains("<> 'Cancelled'", activeBookingsSql, StringComparison.Ordinal);
+        Assert.Contains("<> 'Rejected'", activeBookingsSql, StringComparison.Ordinal);
+
+        var pendingSql = db.Bookings
+            .AsNoTracking()
+            .Where(b => b.Status == BookingStatus.PendingApproval)
+            .OrderByDescending(b => b.Date)
+            .ThenByDescending(b => b.CreatedAt)
+            .ThenByDescending(b => b.Id)
+            .ToQueryString();
+
+        Assert.Contains("= 'PendingApproval'", pendingSql, StringComparison.Ordinal);
+
+        var activeDesksSql = db.Desks
+            .AsNoTracking()
+            .Where(d => d.LocationId == "loc-london" && d.Status == DeskStatus.Active)
+            .ToQueryString();
+
+        Assert.Contains("\"LocationId\"", activeDesksSql, StringComparison.Ordinal);
+        Assert.Contains("\"Status\" = 'Active'", activeDesksSql, StringComparison.Ordinal);
+
+        var roleSql = db.Users
+            .AsNoTracking()
+            .Where(u => u.Role == Role.Manager)
+            .ToQueryString();
+
+        Assert.Contains("\"Role\" =", roleSql, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -50,6 +50,7 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
             b.HasKey(u => u.Id);
             b.HasIndex(u => u.Email).IsUnique();
             b.HasIndex(u => u.ManagerId);
+            b.HasIndex(u => u.Role);
             b.Property(u => u.Role).HasConversion<string>();
             b.HasOne<User>()
                 .WithMany()
@@ -70,6 +71,9 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
         {
             b.HasKey(d => d.Id);
             b.HasIndex(d => new { d.LocationId, d.FloorId });
+            b.HasIndex(d => new { d.LocationId, d.Status });
+            b.HasIndex(d => d.DesignatedUserId)
+                .HasFilter("\"DesignatedUserId\" IS NOT NULL");
             b.Property(d => d.DeskType).HasConversion<string>();
             b.Property(d => d.AllocationType).HasConversion<string>();
             b.Property(d => d.Status).HasConversion<string>();
@@ -88,6 +92,17 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
             b.HasIndex(bk => new { bk.Date, bk.CreatedAt, bk.Id })
                 .IsDescending(true, true, true)
                 .HasDatabaseName("IX_Bookings_Date_CreatedAt_Id_Desc");
+            b.HasIndex(bk => new { bk.DeskId, bk.Date }, "IX_Bookings_DeskId_Date_Active")
+                .HasFilter("\"Status\" <> 'Cancelled' AND \"Status\" <> 'Rejected'");
+            b.HasIndex(bk => new { bk.UserId, bk.Date }, "IX_Bookings_UserId_Date_Active")
+                .HasFilter("\"Status\" <> 'Cancelled' AND \"Status\" <> 'Rejected'");
+            b.HasIndex(bk => new { bk.LocationId, bk.Date }, "IX_Bookings_LocationId_Date_Active")
+                .HasFilter("\"Status\" <> 'Cancelled' AND \"Status\" <> 'Rejected'");
+            b.HasIndex(bk => new { bk.LocationId, bk.FloorId, bk.Date }, "IX_Bookings_LocationId_FloorId_Date_Active")
+                .HasFilter("\"Status\" <> 'Cancelled' AND \"Status\" <> 'Rejected'");
+            b.HasIndex(bk => new { bk.Date, bk.CreatedAt, bk.Id }, "IX_Bookings_PendingApproval_Date_CreatedAt")
+                .IsDescending(true, true, true)
+                .HasFilter("\"Status\" = 'PendingApproval'");
             b.Property(bk => bk.Slot).HasConversion<string>();
             b.Property(bk => bk.Status).HasConversion<string>();
         });
