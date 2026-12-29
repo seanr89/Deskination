@@ -24,6 +24,7 @@ public static class UsersEndpoints
             string? search = null,
             string? department = null,
             string? role = null,
+            string? managerId = null,
             int? limit = null,
             int? offset = null) =>
         {
@@ -48,15 +49,30 @@ public static class UsersEndpoints
                 parsedRole = roleValue;
             }
 
-            var includeEmail = principal.IsAdminUser(ownerOptions);
-            if (!includeEmail)
-            {
-                var caller = await userContext.ResolveAuthenticatedUserAsync(principal, cancellationToken);
-                includeEmail = caller.Role.HasAdminPrivileges();
-            }
+            var caller = await userContext.ResolveAuthenticatedUserAsync(principal, cancellationToken);
+            var callerId = caller.Profile.Id;
+            var includeAllEmails = caller.Role.HasAdminPrivileges();
+            var isManager = caller.Role == Role.Manager;
 
             var isNpgsql = db.Database.IsNpgsql();
             IQueryable<User> query = db.Users.AsNoTracking();
+
+            if (!string.IsNullOrWhiteSpace(managerId))
+            {
+                var requestedManagerId = managerId.Trim();
+                var effectiveManagerId = string.Equals(requestedManagerId, "me", StringComparison.OrdinalIgnoreCase)
+                    ? callerId
+                    : requestedManagerId;
+
+                if (!includeAllEmails && (!isManager || !string.Equals(effectiveManagerId, callerId, StringComparison.Ordinal)))
+                {
+                    return Results.Json(
+                        new { message = "You do not have permission to filter users by this manager." },
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
+
+                query = query.Where(u => u.ManagerId == effectiveManagerId);
+            }
 
             if (!string.IsNullOrWhiteSpace(department))
             {
@@ -76,10 +92,16 @@ public static class UsersEndpoints
                 if (isNpgsql)
                 {
                     var pattern = SearchQueryHelper.BuildContainsLikePattern(termTrimmed);
-                    query = includeEmail
+                    query = includeAllEmails
                         ? query.Where(u =>
                             EF.Functions.ILike(u.Name, pattern) ||
                             EF.Functions.ILike(u.Email, pattern) ||
+                            EF.Functions.ILike(u.Department, pattern) ||
+                            EF.Functions.ILike(u.JobTitle, pattern))
+                        : isManager
+                        ? query.Where(u =>
+                            EF.Functions.ILike(u.Name, pattern) ||
+                            (u.ManagerId == callerId && EF.Functions.ILike(u.Email, pattern)) ||
                             EF.Functions.ILike(u.Department, pattern) ||
                             EF.Functions.ILike(u.JobTitle, pattern))
                         : query.Where(u =>
@@ -90,10 +112,16 @@ public static class UsersEndpoints
                 else
                 {
                     var termLower = termTrimmed.ToLowerInvariant();
-                    query = includeEmail
+                    query = includeAllEmails
                         ? query.Where(u =>
                             u.Name.ToLower().Contains(termLower) ||
                             u.Email.ToLower().Contains(termLower) ||
+                            u.Department.ToLower().Contains(termLower) ||
+                            u.JobTitle.ToLower().Contains(termLower))
+                        : isManager
+                        ? query.Where(u =>
+                            u.Name.ToLower().Contains(termLower) ||
+                            (u.ManagerId == callerId && u.Email.ToLower().Contains(termLower)) ||
                             u.Department.ToLower().Contains(termLower) ||
                             u.JobTitle.ToLower().Contains(termLower))
                         : query.Where(u =>
@@ -114,7 +142,7 @@ public static class UsersEndpoints
                 query = query.Skip(effectiveOffset);
             }
 
-            var projectedQuery = includeEmail
+            var projectedQuery = includeAllEmails
                 ? query.Select(u => new UserDirectoryItemDto(
                     u.Id,
                     u.Name,
@@ -122,7 +150,18 @@ public static class UsersEndpoints
                     u.Department,
                     u.JobTitle,
                     u.AvatarColor,
-                    u.Email))
+                    u.Email,
+                    u.ManagerId))
+                : isManager
+                ? query.Select(u => new UserDirectoryItemDto(
+                    u.Id,
+                    u.Name,
+                    u.Role,
+                    u.Department,
+                    u.JobTitle,
+                    u.AvatarColor,
+                    u.ManagerId == callerId ? u.Email : null,
+                    u.ManagerId))
                 : query.Select(u => new UserDirectoryItemDto(
                     u.Id,
                     u.Name,
@@ -130,7 +169,8 @@ public static class UsersEndpoints
                     u.Department,
                     u.JobTitle,
                     u.AvatarColor,
-                    null));
+                    null,
+                    u.ManagerId));
 
             var rows = await projectedQuery.Take(effectiveLimit + 1).ToListAsync(cancellationToken);
             var hasMore = rows.Count > effectiveLimit;
@@ -141,7 +181,7 @@ public static class UsersEndpoints
         })
         .RequireRateLimiting(RateLimitPolicies.SearchQueries)
         .WithName("GetUsers")
-        .WithSummary("Returns bounded workspace UserDirectoryItemDto records (email included for admins/owners only) with optional filters and pagination headers.");
+        .WithSummary("Returns bounded workspace UserDirectoryItemDto records (email included for admins/owners, and direct reports for managers) with optional filters and pagination headers.");
 
         group.MapGet("/me", async (
             ClaimsPrincipal principal,
@@ -202,7 +242,8 @@ public static class UsersEndpoints
                     : (existing?.JobTitle ?? "Team Member"),
                 AvatarColor: !string.IsNullOrWhiteSpace(request.AvatarColor)
                     ? request.AvatarColor.Trim()
-                    : (existing?.AvatarColor ?? "bg-indigo-600")
+                    : (existing?.AvatarColor ?? "bg-indigo-600"),
+                ManagerId: existing?.ManagerId
             );
 
             await SaveUserWithDenormalizedSyncAsync(db, upserted, existing, cancellationToken);
@@ -213,13 +254,37 @@ public static class UsersEndpoints
         .WithName("UpsertCurrentUserProfile")
         .WithSummary("Synchronizes/upserts the authenticated Firebase user's workspace profile.");
 
-        group.MapGet("/{id}", async (string id, DeskinationDbContext db, CancellationToken cancellationToken) =>
+        group.MapGet("/{id}", async (
+            string id,
+            ClaimsPrincipal principal,
+            DeskinationDbContext db,
+            RequestUserContext userContext,
+            CancellationToken cancellationToken) =>
         {
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-            return user is not null ? Results.Ok(user) : Results.NotFound(new { message = $"User '{id}' not found." });
+            if (user is null)
+            {
+                return Results.NotFound(new { message = $"User '{id}' not found." });
+            }
+
+            var caller = await userContext.ResolveAuthenticatedUserAsync(principal, cancellationToken);
+            var canViewEmail =
+                caller.Role.HasAdminPrivileges() ||
+                string.Equals(caller.Profile.Id, user.Id, StringComparison.Ordinal) ||
+                (caller.Role == Role.Manager && string.Equals(user.ManagerId, caller.Profile.Id, StringComparison.Ordinal));
+
+            return Results.Ok(new UserDirectoryItemDto(
+                user.Id,
+                user.Name,
+                user.Role,
+                user.Department,
+                user.JobTitle,
+                user.AvatarColor,
+                canViewEmail ? user.Email : null,
+                user.ManagerId));
         })
         .WithName("GetUserById")
-        .WithSummary("Returns a single User by ID.");
+        .WithSummary("Returns a single User by ID with directory-aligned email visibility.");
 
         group.MapPost("/", async (
             CreateUserRequest request,
@@ -277,6 +342,33 @@ public static class UsersEndpoints
                 ? Role.Owner
                 : RoleExtensions.MaxRole(existing?.Role ?? Role.Employee, requestedRole);
 
+            var resolvedManagerId = existing?.ManagerId;
+            if (request.ManagerId is not null)
+            {
+                var trimmedManagerId = request.ManagerId.Trim();
+                if (string.IsNullOrEmpty(trimmedManagerId))
+                {
+                    resolvedManagerId = null;
+                }
+                else
+                {
+                    if (string.Equals(trimmedManagerId, userId, StringComparison.Ordinal))
+                    {
+                        return Results.BadRequest(new { message = "A user cannot be assigned as their own manager." });
+                    }
+
+                    var managerExists = await db.Users
+                        .AsNoTracking()
+                        .AnyAsync(u => u.Id == trimmedManagerId, cancellationToken);
+                    if (!managerExists)
+                    {
+                        return Results.BadRequest(new { message = $"Manager '{trimmedManagerId}' not found." });
+                    }
+
+                    resolvedManagerId = trimmedManagerId;
+                }
+            }
+
             var created = new User(
                 Id: userId,
                 Name: request.Name.Trim(),
@@ -284,7 +376,8 @@ public static class UsersEndpoints
                 Role: effectiveRole,
                 Department: !string.IsNullOrWhiteSpace(request.Department) ? request.Department.Trim() : "General Operations",
                 JobTitle: !string.IsNullOrWhiteSpace(request.JobTitle) ? request.JobTitle.Trim() : "Team Member",
-                AvatarColor: !string.IsNullOrWhiteSpace(request.AvatarColor) ? request.AvatarColor.Trim() : "bg-indigo-600"
+                AvatarColor: !string.IsNullOrWhiteSpace(request.AvatarColor) ? request.AvatarColor.Trim() : "bg-indigo-600",
+                ManagerId: resolvedManagerId
             );
 
             await SaveUserWithDenormalizedSyncAsync(db, created, existing, cancellationToken);
@@ -295,6 +388,62 @@ public static class UsersEndpoints
         .RequireAuthorization(AuthPolicies.AdminOnly)
         .WithName("CreateUser")
         .WithSummary("Creates or updates a custom workspace user.");
+
+        group.MapPatch("/{id}/manager", async (
+            string id,
+            UpdateUserManagerRequest request,
+            ClaimsPrincipal principal,
+            DeskinationDbContext db,
+            RequestUserContext userContext,
+            BootstrapOwnerOptions ownerOptions,
+            CancellationToken cancellationToken) =>
+        {
+            var caller = await userContext.ResolveWorkspaceUserAsync(principal, cancellationToken);
+
+            var existing = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+            if (existing is null)
+            {
+                return Results.NotFound(new { message = $"User '{id}' not found." });
+            }
+
+            var isBootstrapOwnerTarget =
+                string.Equals(existing.Email, ownerOptions.NormalizedEmail, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(existing.Id, ownerOptions.NormalizedId, StringComparison.OrdinalIgnoreCase);
+
+            if ((existing.Role == Role.Owner || isBootstrapOwnerTarget) && caller.Role != Role.Owner)
+            {
+                return Results.Json(
+                    new { message = "Only a Platform Owner can modify Owner-level accounts." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            string? normalizedManagerId = null;
+            if (!string.IsNullOrWhiteSpace(request.ManagerId))
+            {
+                normalizedManagerId = request.ManagerId.Trim();
+                if (string.Equals(normalizedManagerId, existing.Id, StringComparison.Ordinal))
+                {
+                    return Results.BadRequest(new { message = "A user cannot be assigned as their own manager." });
+                }
+
+                var managerExists = await db.Users
+                    .AsNoTracking()
+                    .AnyAsync(u => u.Id == normalizedManagerId, cancellationToken);
+                if (!managerExists)
+                {
+                    return Results.BadRequest(new { message = $"Manager '{normalizedManagerId}' not found." });
+                }
+            }
+
+            var updated = existing with { ManagerId = normalizedManagerId };
+            db.Users.Update(updated);
+            await db.SaveChangesAsync(cancellationToken);
+
+            return Results.Ok(updated);
+        })
+        .RequireAuthorization(AuthPolicies.AdminOnly)
+        .WithName("UpdateUserManager")
+        .WithSummary("Assigns or clears a workspace user's reporting manager.");
 
         group.MapGet("/{id}/stats", async (
             string id,

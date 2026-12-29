@@ -49,6 +49,7 @@ import {
 
 import { EditableFloorPlan } from './EditableFloorPlan';
 import { DailyOccupancyReportModal } from './DailyOccupancyReportModal';
+import { AdminUsersTeamTab } from './AdminUsersTeamTab';
 
 export const AdminConsole: React.FC = () => {
   const {
@@ -71,13 +72,14 @@ export const AdminConsole: React.FC = () => {
     cancelBooking,
     approveBookingRequest,
     rejectBookingRequest,
+    refreshWorkspace,
   } = useWorkspaceActions();
 
   useEffect(() => {
     void ensureUsersLoaded();
   }, [ensureUsersLoaded]);
 
-  const [activeTab, setActiveTab] = useState<'bookings' | 'approvals' | 'desks' | 'locations' | 'layout' | 'analytics'>('bookings');
+  const [activeTab, setActiveTab] = useState<'bookings' | 'approvals' | 'desks' | 'locations' | 'layout' | 'users' | 'analytics'>('bookings');
   const [layoutLocId, setLayoutLocId] = useState(locations[0]?.id || '');
   const [layoutFloorId, setLayoutFloorId] = useState(locations[0]?.floors[0]?.id || '');
 
@@ -663,6 +665,15 @@ export const AdminConsole: React.FC = () => {
         >
           <Sliders className="w-3.5 h-3.5 text-indigo-600" />
           Floor Map Designer
+        </button>
+
+        <button
+          onClick={() => setActiveTab('users')}
+          className={`px-4 py-2 rounded-md transition-all whitespace-nowrap ${
+            activeTab === 'users' ? 'bg-white text-teal-900 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Users &amp; Team ({users.length})
         </button>
 
         <button
@@ -1466,6 +1477,16 @@ export const AdminConsole: React.FC = () => {
             );
           })()}
         </div>
+      )}
+
+      {/* TAB: USERS & TEAM */}
+      {activeTab === 'users' && (
+        <AdminUsersTeamTab
+          currentUser={currentUser}
+          users={users}
+          onRefreshWorkspace={refreshWorkspace}
+          onToast={showToast}
+        />
       )}
 
       {/* TAB 6: OCCUPANCY METRICS */}

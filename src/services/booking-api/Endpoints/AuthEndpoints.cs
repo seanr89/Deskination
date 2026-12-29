@@ -37,6 +37,25 @@ public static class AuthEndpoints
             .WithName("GetAuthenticatedUser")
             .WithSummary("Returns the resolved Deskination profile and claims for the authenticated Firebase user.");
 
+        authGroup.MapGet("/manager-check", async (
+            ClaimsPrincipal user,
+            RequestUserContext userContext,
+            CancellationToken cancellationToken) =>
+        {
+            var resolved = await userContext.ResolveAuthenticatedUserAsync(user, cancellationToken);
+            return TypedResults.Ok(new
+            {
+                authorized = true,
+                policy = AuthPolicies.ManagerOrAdmin,
+                uid = resolved.FirebaseUid,
+                email = resolved.Email,
+                role = resolved.Role
+            });
+        })
+        .RequireAuthorization(AuthPolicies.ManagerOrAdmin)
+        .WithName("VerifyManagerAccess")
+        .WithSummary("Endpoint verifying ManagerOrAdmin authorization policy enforcement.");
+
         authGroup.MapGet("/admin-check", async (
             ClaimsPrincipal user,
             RequestUserContext userContext,

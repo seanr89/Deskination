@@ -1,10 +1,10 @@
 import React from 'react';
 import { useWorkspaceDataContext } from '../context/DeskBookingContext';
 import { useAuth } from '../hooks/useAuth';
-import { Building2, User, Shield, LogOut, KeyRound } from 'lucide-react';
-import { isOwnerRole } from '../utils/roleUtils';
+import { User, Shield, LogOut, KeyRound, Users } from 'lucide-react';
+import { hasAdminAccess, hasManagerAccess, isOwnerRole } from '../utils/roleUtils';
 
-export type WorkspaceView = 'book' | 'dashboard' | 'admin' | 'directory' | 'profile';
+export type WorkspaceView = 'book' | 'dashboard' | 'team' | 'admin' | 'directory' | 'profile';
 
 interface HeaderProps {
   currentView: WorkspaceView;
@@ -14,6 +14,8 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
   const { currentUser } = useWorkspaceDataContext();
   const { signOut } = useAuth();
+  const canViewTeam = hasManagerAccess(currentUser.role);
+  const canViewAdmin = hasAdminAccess(currentUser.role);
 
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-slate-200">
@@ -40,7 +42,7 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
             </button>
           </div>
 
-          {/* Zone 2: 4 Clean single-line navigation links */}
+          {/* Zone 2: Clean single-line navigation links */}
           <nav className="hidden md:flex items-center gap-1 text-sm font-medium">
             <button
               onClick={() => onNavigate('book')}
@@ -72,17 +74,32 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
             >
               Office Directory
             </button>
-            <button
-              onClick={() => onNavigate('admin')}
-              className={`px-3 py-2 rounded-md transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-                currentView === 'admin'
-                  ? 'text-indigo-900 bg-indigo-50 font-semibold'
-                  : 'text-slate-600 hover:text-indigo-900 hover:bg-indigo-50/50'
-              }`}
-            >
-              <Shield className="w-3.5 h-3.5 text-indigo-600" />
-              Office Management
-            </button>
+            {canViewTeam && (
+              <button
+                onClick={() => onNavigate('team')}
+                className={`px-3 py-2 rounded-md transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+                  currentView === 'team'
+                    ? 'text-teal-900 bg-teal-50 font-semibold'
+                    : 'text-slate-600 hover:text-teal-900 hover:bg-teal-50/50'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 text-teal-600" aria-hidden="true" />
+                My Team
+              </button>
+            )}
+            {canViewAdmin && (
+              <button
+                onClick={() => onNavigate('admin')}
+                className={`px-3 py-2 rounded-md transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+                  currentView === 'admin'
+                    ? 'text-indigo-900 bg-indigo-50 font-semibold'
+                    : 'text-slate-600 hover:text-indigo-900 hover:bg-indigo-50/50'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
+                Office Management
+              </button>
+            )}
           </nav>
 
           {/* Zone 3: 1 Primary Action & Profile */}
@@ -119,6 +136,8 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
                     ? 'Platform Owner'
                     : currentUser.role === 'admin'
                     ? 'Office Admin'
+                    : currentUser.role === 'manager'
+                    ? 'Team Manager'
                     : currentUser.department}
                 </div>
               </div>
@@ -163,15 +182,28 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
           >
             Directory
           </button>
-          <button
-            onClick={() => onNavigate('admin')}
-            className={`px-3 py-1.5 rounded-md whitespace-nowrap font-medium flex items-center gap-1 ${
-              currentView === 'admin' ? 'bg-indigo-700 text-white' : 'text-indigo-700 bg-indigo-50'
-            }`}
-          >
-            <Shield className="w-3 h-3" />
-            Office Admin
-          </button>
+          {canViewTeam && (
+            <button
+              onClick={() => onNavigate('team')}
+              className={`px-3 py-1.5 rounded-md whitespace-nowrap font-medium flex items-center gap-1 ${
+                currentView === 'team' ? 'bg-teal-700 text-white' : 'text-teal-700 bg-teal-50'
+              }`}
+            >
+              <Users className="w-3 h-3" aria-hidden="true" />
+              My Team
+            </button>
+          )}
+          {canViewAdmin && (
+            <button
+              onClick={() => onNavigate('admin')}
+              className={`px-3 py-1.5 rounded-md whitespace-nowrap font-medium flex items-center gap-1 ${
+                currentView === 'admin' ? 'bg-indigo-700 text-white' : 'text-indigo-700 bg-indigo-50'
+              }`}
+            >
+              <Shield className="w-3 h-3" aria-hidden="true" />
+              Office Admin
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNavigate('profile')}

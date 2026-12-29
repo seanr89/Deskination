@@ -177,6 +177,8 @@ export function mapFirebaseUserToWorkspaceUser(
       ? 'owner'
       : claims.role === 'admin' || claims.admin === true
       ? 'admin'
+      : claims.role === 'manager' || claims.manager === true
+      ? 'manager'
       : claims.role === 'employee'
       ? 'employee'
       : undefined;

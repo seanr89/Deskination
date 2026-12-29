@@ -12,6 +12,7 @@ namespace BookingApi.Auth;
 public static class AuthPolicies
 {
     public const string EmployeeOrAdmin = "EmployeeOrAdmin";
+    public const string ManagerOrAdmin = "ManagerOrAdmin";
     public const string AdminOnly = "AdminOnly";
     public const string OwnerOnly = "OwnerOnly";
 }
@@ -116,12 +117,16 @@ public static class FirebaseAuthExtensions
             });
 
         services.AddScoped<RequestUserContext>();
+        services.AddScoped<IAuthorizationHandler, ManagerRoleAuthorizationHandler>();
         services.AddScoped<IAuthorizationHandler, AdminRoleAuthorizationHandler>();
         services.AddScoped<IAuthorizationHandler, OwnerRoleAuthorizationHandler>();
 
         services.AddAuthorizationBuilder()
             .AddPolicy(AuthPolicies.EmployeeOrAdmin, policy =>
                 policy.RequireAuthenticatedUser())
+            .AddPolicy(AuthPolicies.ManagerOrAdmin, policy =>
+                policy.RequireAuthenticatedUser()
+                      .AddRequirements(new ManagerRoleRequirement()))
             .AddPolicy(AuthPolicies.AdminOnly, policy =>
                 policy.RequireAuthenticatedUser()
                       .AddRequirements(new AdminRoleRequirement()))
@@ -209,6 +214,25 @@ public static class FirebaseAuthExtensions
         return false;
     }
 
+    public static bool IsManagerUser(
+        this ClaimsPrincipal principal,
+        BootstrapOwnerOptions? ownerOptions = null)
+    {
+        if (principal.IsAdminUser(ownerOptions))
+        {
+            return true;
+        }
+
+        if (principal.HasClaim("role", "manager") ||
+            principal.HasClaim(ClaimTypes.Role, "manager") ||
+            principal.HasClaim("manager", "true"))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     public static Role ResolveRole(
         this ClaimsPrincipal principal,
         BootstrapOwnerOptions? ownerOptions = null)
@@ -218,7 +242,12 @@ public static class FirebaseAuthExtensions
             return Role.Owner;
         }
 
-        return principal.IsAdminUser(ownerOptions) ? Role.Admin : Role.Employee;
+        if (principal.IsAdminUser(ownerOptions))
+        {
+            return Role.Admin;
+        }
+
+        return principal.IsManagerUser(ownerOptions) ? Role.Manager : Role.Employee;
     }
 
     public static AuthenticatedUserResponse ToAuthenticatedUserResponse(
@@ -257,12 +286,14 @@ public static class FirebaseAuthExtensions
                 {
                     Role.Owner => ownerOptions?.JobTitle ?? BootstrapOwnerOptions.DefaultJobTitle,
                     Role.Admin => "Office Administrator",
+                    Role.Manager => "People Manager",
                     _ => "Team Member"
                 },
                 AvatarColor: effectiveRole switch
                 {
                     Role.Owner => ownerOptions?.AvatarColor ?? BootstrapOwnerOptions.DefaultAvatarColor,
                     Role.Admin => "bg-blue-700",
+                    Role.Manager => "bg-teal-600",
                     _ => "bg-indigo-600"
                 }
             );
@@ -400,6 +431,51 @@ public sealed class RequestUserContext(
     {
         var resolved = await ResolveAuthenticatedUserAsync(principal, cancellationToken);
         return resolved.Profile;
+    }
+}
+
+public sealed class ManagerRoleRequirement : IAuthorizationRequirement;
+
+public sealed class ManagerRoleAuthorizationHandler(IServiceProvider serviceProvider)
+    : AuthorizationHandler<ManagerRoleRequirement>
+{
+    protected override async Task HandleRequirementAsync(
+        AuthorizationHandlerContext context,
+        ManagerRoleRequirement requirement)
+    {
+        if (context.User.Identity?.IsAuthenticated != true)
+        {
+            return;
+        }
+
+        var ownerOptions = serviceProvider.GetService<BootstrapOwnerOptions>();
+        if (context.User.IsManagerUser(ownerOptions))
+        {
+            context.Succeed(requirement);
+            return;
+        }
+
+        var userContext = serviceProvider.GetService<RequestUserContext>();
+        if (userContext is not null)
+        {
+            var resolved = await userContext.ResolveAuthenticatedUserAsync(context.User);
+            if (resolved.Role.HasManagerPrivileges())
+            {
+                context.Succeed(requirement);
+            }
+
+            return;
+        }
+
+        var db = serviceProvider.GetService<DeskinationDbContext>();
+        if (db is not null)
+        {
+            var resolved = await context.User.ResolveAuthenticatedUserAsync(db, ownerOptions);
+            if (resolved.Role.HasManagerPrivileges())
+            {
+                context.Succeed(requirement);
+            }
+        }
     }
 }
 

@@ -12,9 +12,13 @@ import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { AuthView, type AuthScreenTab } from './components/AuthView';
 import { WelcomeLandingView } from './components/WelcomeLandingView';
 import { AlertCircle, RefreshCw, X } from 'lucide-react';
+import { hasAdminAccess, hasManagerAccess } from './utils/roleUtils';
 
 const EmployeeDashboard = lazy(() =>
   import('./components/EmployeeDashboard').then(m => ({ default: m.EmployeeDashboard }))
+);
+const TeamManagerView = lazy(() =>
+  import('./components/TeamManagerView').then(m => ({ default: m.TeamManagerView }))
 );
 const AdminConsole = lazy(() =>
   import('./components/AdminConsole').then(m => ({ default: m.AdminConsole }))
@@ -31,9 +35,11 @@ function MainApp() {
   const [unauthScreen, setUnauthScreen] = useState<'welcome' | 'auth'>('welcome');
   const [authInitialTab, setAuthInitialTab] = useState<AuthScreenTab>('signin');
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
-  const { locations, isHydrating, apiError } = useWorkspaceDataContext();
+  const { currentUser, locations, isHydrating, apiError } = useWorkspaceDataContext();
   const { clearApiError, refreshWorkspace } = useWorkspaceActions();
   const { isAuthenticated, isLoading } = useAuth();
+  const canViewTeam = hasManagerAccess(currentUser.role);
+  const canViewAdmin = hasAdminAccess(currentUser.role);
 
   if (isLoading) {
     return (
@@ -141,7 +147,8 @@ function MainApp() {
           {currentView === 'book' && <BookDeskView />}
           {currentView === 'dashboard' && <EmployeeDashboard onNavigateToBooking={() => setCurrentView('book')} />}
           {currentView === 'directory' && <OfficeDirectory />}
-          {currentView === 'admin' && <AdminConsole />}
+          {currentView === 'team' && (canViewTeam ? <TeamManagerView /> : <BookDeskView />)}
+          {currentView === 'admin' && (canViewAdmin ? <AdminConsole /> : <BookDeskView />)}
           {currentView === 'profile' && (
             <UserProfileView onOpenCookiePreferences={() => setIsCookieModalOpen(true)} />
           )}

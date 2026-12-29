@@ -133,6 +133,7 @@ app.MapGet("/api/diagnostics", async (
 
 app.MapAuthEndpoints();
 app.MapUsersEndpoints();
+app.MapManagerEndpoints();
 app.MapLocationsEndpoints();
 app.MapDesksEndpoints();
 app.MapBookingsEndpoints();

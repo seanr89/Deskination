@@ -168,6 +168,11 @@ public sealed class TestAuthHandler(
             claims.Add(new Claim(ClaimTypes.Name, name));
         }
 
+        if (string.Equals(role, "manager", StringComparison.OrdinalIgnoreCase))
+        {
+            claims.Add(new Claim("manager", "true"));
+        }
+
         if (string.Equals(role, "admin", StringComparison.OrdinalIgnoreCase))
         {
             claims.Add(new Claim("admin", "true"));

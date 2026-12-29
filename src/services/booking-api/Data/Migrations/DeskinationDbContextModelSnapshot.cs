@@ -259,6 +259,9 @@ namespace BookingApi.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("ManagerId")
+                        .HasColumnType("text");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
@@ -272,7 +275,17 @@ namespace BookingApi.Data.Migrations
                     b.HasIndex("Email")
                         .IsUnique();
 
+                    b.HasIndex("ManagerId");
+
                     b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("BookingApi.Models.User", b =>
+                {
+                    b.HasOne("BookingApi.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("ManagerId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 #pragma warning restore 612, 618
         }

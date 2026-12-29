@@ -31,6 +31,16 @@ const employeeUser: User = {
   avatarColor: 'bg-indigo-600',
 };
 
+const managerUser: User = {
+  id: 'usr-mgr-1',
+  name: 'Priya Patel',
+  email: 'priya.patel@deskination.io',
+  role: 'manager',
+  department: 'Core Infrastructure',
+  jobTitle: 'Engineering Manager',
+  avatarColor: 'bg-teal-600',
+};
+
 const adminUser: User = {
   id: 'usr-admin-1',
   name: 'Elena Rostova',
@@ -144,7 +154,7 @@ describe('Header', () => {
     mockedUseAuth.mockReturnValue(createAuthMock());
   });
 
-  it('renders brand title, primary navigation buttons, Firebase Auth badge, and employee department', () => {
+  it('hides My Team and Office Management for staff users and shows department', () => {
     mockedUseDeskBooking.mockReturnValue(
       createDeskContextMock({ currentUser: employeeUser })
     );
@@ -158,7 +168,8 @@ describe('Header', () => {
     expect(html).toContain('Book a Desk');
     expect(html).toContain('My Dashboard');
     expect(html).toContain('Office Directory');
-    expect(html).toContain('Office Management');
+    expect(html).not.toContain('My Team');
+    expect(html).not.toContain('Office Management');
     expect(html).toContain('Firebase Auth');
     expect(html).toContain('Alex Morgan');
     expect(html).toContain('Engineering');
@@ -168,7 +179,22 @@ describe('Header', () => {
     expect(html).not.toContain('Office Admin</div>');
   });
 
-  it('displays Office Admin label for admin users and sets aria-current="page" on profile view', () => {
+  it('shows My Team and hides Office Management for manager users', () => {
+    mockedUseDeskBooking.mockReturnValue(
+      createDeskContextMock({ currentUser: managerUser })
+    );
+
+    const html = renderToStaticMarkup(
+      <Header currentView="team" onNavigate={vi.fn()} />
+    );
+
+    expect(html).toContain('Priya Patel');
+    expect(html).toContain('Team Manager');
+    expect(html).toContain('My Team');
+    expect(html).not.toContain('Office Management');
+  });
+
+  it('displays Office Admin label, My Team, and Office Management for admin users and sets aria-current="page" on profile view', () => {
     mockedUseDeskBooking.mockReturnValue(
       createDeskContextMock({ currentUser: adminUser })
     );
@@ -179,11 +205,13 @@ describe('Header', () => {
 
     expect(html).toContain('Elena Rostova');
     expect(html).toContain('Office Admin');
+    expect(html).toContain('My Team');
+    expect(html).toContain('Office Management');
     expect(html).toContain('ER');
     expect(html).toContain('aria-current="page"');
   });
 
-  it('displays Platform Owner label for owner users', () => {
+  it('displays Platform Owner label, My Team, and Office Management for owner users', () => {
     mockedUseDeskBooking.mockReturnValue(
       createDeskContextMock({ currentUser: ownerUser })
     );
@@ -194,6 +222,8 @@ describe('Header', () => {
 
     expect(html).toContain('Sean Rafferty');
     expect(html).toContain('Platform Owner');
+    expect(html).toContain('My Team');
+    expect(html).toContain('Office Management');
     expect(html).toContain('SR');
   });
 });

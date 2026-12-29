@@ -148,10 +148,88 @@ public static class DatabaseMigrationExtensions
         await db.Database.ExecuteSqlRawAsync(
             historyRepository.GetInsertScript(new HistoryRow(initialMigrationId, productVersion)),
             cancellationToken);
+
+        // If a pre-migration EnsureCreated schema already includes Users.ManagerId, baseline that migration too
+        // so SQLite (which lacks ALTER TABLE ADD COLUMN IF NOT EXISTS) does not fail with a duplicate column error.
+        if (await ColumnExistsAsync(db, "Users", "ManagerId", cancellationToken))
+        {
+            var managerMigrationId = db.Database.GetMigrations()
+                .FirstOrDefault(m => m.EndsWith("_AddManagerRoleAndUserManagerId", StringComparison.Ordinal));
+            if (!string.IsNullOrWhiteSpace(managerMigrationId) &&
+                !string.Equals(managerMigrationId, initialMigrationId, StringComparison.Ordinal))
+            {
+                await db.Database.ExecuteSqlRawAsync(
+                    historyRepository.GetInsertScript(new HistoryRow(managerMigrationId, productVersion)),
+                    cancellationToken);
+            }
+        }
+
         await transaction.CommitAsync(cancellationToken);
 
         logger?.LogInformation(
             "Baselined existing pre-migration database schema to EF Core migration {MigrationId}.",
             initialMigrationId);
+    }
+
+    private static async Task<bool> ColumnExistsAsync(
+        DeskinationDbContext db,
+        string tableName,
+        string columnName,
+        CancellationToken cancellationToken)
+    {
+        var connection = db.Database.GetDbConnection();
+        var openedConnection = false;
+        if (connection.State != ConnectionState.Open)
+        {
+            await connection.OpenAsync(cancellationToken);
+            openedConnection = true;
+        }
+
+        try
+        {
+            await using var command = connection.CreateCommand();
+            if (db.Database.IsNpgsql())
+            {
+                command.CommandText =
+                    "SELECT COUNT(*) FROM information_schema.columns " +
+                    "WHERE table_schema = current_schema() " +
+                    "AND table_name = @tableName AND column_name = @columnName";
+                var tableParam = command.CreateParameter();
+                tableParam.ParameterName = "@tableName";
+                tableParam.Value = tableName;
+                command.Parameters.Add(tableParam);
+
+                var colParam = command.CreateParameter();
+                colParam.ParameterName = "@columnName";
+                colParam.Value = columnName;
+                command.Parameters.Add(colParam);
+
+                var count = await command.ExecuteScalarAsync(cancellationToken);
+                return count is not null and not DBNull &&
+                       Convert.ToInt64(count, CultureInfo.InvariantCulture) > 0;
+            }
+
+            if (string.Equals(db.Database.ProviderName, "Microsoft.EntityFrameworkCore.Sqlite", StringComparison.Ordinal))
+            {
+                command.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{tableName}') WHERE name = @columnName";
+                var colParam = command.CreateParameter();
+                colParam.ParameterName = "@columnName";
+                colParam.Value = columnName;
+                command.Parameters.Add(colParam);
+
+                var count = await command.ExecuteScalarAsync(cancellationToken);
+                return count is not null and not DBNull &&
+                       Convert.ToInt64(count, CultureInfo.InvariantCulture) > 0;
+            }
+
+            return false;
+        }
+        finally
+        {
+            if (openedConnection)
+            {
+                await connection.CloseAsync();
+            }
+        }
     }
 }

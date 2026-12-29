@@ -49,7 +49,12 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
         {
             b.HasKey(u => u.Id);
             b.HasIndex(u => u.Email).IsUnique();
+            b.HasIndex(u => u.ManagerId);
             b.Property(u => u.Role).HasConversion<string>();
+            b.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(u => u.ManagerId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<Location>(b =>
