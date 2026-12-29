@@ -22,42 +22,7 @@ public static class DeskinationSeeder
 
     public static IReadOnlyList<User> InitialUsers { get; } =
     [
-        new(
-            Id: "usr-sarah",
-            Name: "Sarah Chen",
-            Email: "sarah.chen@acme-corp.internal",
-            Role: Role.Employee,
-            Department: "Frontend Engineering",
-            JobTitle: "Senior Staff Engineer",
-            AvatarColor: "bg-emerald-600"
-        ),
-        new(
-            Id: "usr-marcus",
-            Name: "Marcus Vance",
-            Email: "marcus.vance@acme-corp.internal",
-            Role: Role.Employee,
-            Department: "Product Design",
-            JobTitle: "Lead Product Designer",
-            AvatarColor: "bg-indigo-600"
-        ),
-        new(
-            Id: "usr-priya",
-            Name: "Priya Patel",
-            Email: "priya.patel@acme-corp.internal",
-            Role: Role.Employee,
-            Department: "Core Infrastructure",
-            JobTitle: "Engineering Manager",
-            AvatarColor: "bg-rose-600"
-        ),
-        new(
-            Id: "usr-david",
-            Name: "David Kim",
-            Email: "david.kim@acme-corp.internal",
-            Role: Role.Employee,
-            Department: "Enterprise Sales",
-            JobTitle: "Account Executive",
-            AvatarColor: "bg-amber-600"
-        ),
+        CreateBootstrapOwnerUser(),
         new(
             Id: "usr-admin-elena",
             Name: "Elena Rostova",
@@ -67,7 +32,45 @@ public static class DeskinationSeeder
             JobTitle: "Director of Workplace & Facilities",
             AvatarColor: "bg-blue-700"
         ),
-        CreateBootstrapOwnerUser()
+        new(
+            Id: "usr-priya",
+            Name: "Priya Patel",
+            Email: "priya.patel@acme-corp.internal",
+            Role: Role.Manager,
+            Department: "Core Infrastructure",
+            JobTitle: "Engineering Manager",
+            AvatarColor: "bg-rose-600"
+        ),
+        new(
+            Id: "usr-sarah",
+            Name: "Sarah Chen",
+            Email: "sarah.chen@acme-corp.internal",
+            Role: Role.Employee,
+            Department: "Frontend Engineering",
+            JobTitle: "Senior Staff Engineer",
+            AvatarColor: "bg-emerald-600",
+            ManagerId: "usr-priya"
+        ),
+        new(
+            Id: "usr-marcus",
+            Name: "Marcus Vance",
+            Email: "marcus.vance@acme-corp.internal",
+            Role: Role.Employee,
+            Department: "Product Design",
+            JobTitle: "Lead Product Designer",
+            AvatarColor: "bg-indigo-600",
+            ManagerId: "usr-priya"
+        ),
+        new(
+            Id: "usr-david",
+            Name: "David Kim",
+            Email: "david.kim@acme-corp.internal",
+            Role: Role.Employee,
+            Department: "Enterprise Sales",
+            JobTitle: "Account Executive",
+            AvatarColor: "bg-amber-600",
+            ManagerId: "usr-admin-elena"
+        )
     ];
 
     public static IReadOnlyList<Location> InitialLocations { get; } =

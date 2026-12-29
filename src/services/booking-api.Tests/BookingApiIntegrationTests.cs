@@ -566,8 +566,18 @@ public sealed class BookingApiIntegrationTests
         Assert.Equal("attacker.user@acme-corp.internal", profile.Email);
         Assert.Equal(Role.Employee, profile.Role);
 
-        // Verify seeded admin Elena Rostova was not overwritten
-        var elenaRes = await attackerClient.GetFromJsonAsync<User>("/api/users/usr-admin-elena", JsonOptions);
+        // Verify non-admin caller cannot see admin email via GET /api/users/{id}
+        var elenaForAttacker = await attackerClient.GetFromJsonAsync<UserDirectoryItemDto>("/api/users/usr-admin-elena", JsonOptions);
+        Assert.NotNull(elenaForAttacker);
+        Assert.Equal("Elena Rostova", elenaForAttacker.Name);
+        Assert.Null(elenaForAttacker.Email);
+        Assert.Equal(Role.Admin, elenaForAttacker.Role);
+
+        // Verify seeded admin Elena Rostova was not overwritten (full email visible to admin)
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+        var elenaRes = await adminClient.GetFromJsonAsync<User>("/api/users/usr-admin-elena", JsonOptions);
         Assert.NotNull(elenaRes);
         Assert.Equal("Elena Rostova", elenaRes.Name);
         Assert.Equal("elena.rostova@acme-corp.internal", elenaRes.Email);
@@ -995,7 +1005,15 @@ public sealed class BookingApiIntegrationTests
         var responseWithEmployeeRole = await employeeClient.PostAsJsonAsync("/api/users", attackWithEmployeeRole, JsonOptions);
         Assert.Equal(HttpStatusCode.Forbidden, responseWithEmployeeRole.StatusCode);
 
-        var elena = await employeeClient.GetFromJsonAsync<User>("/api/users/usr-admin-elena", JsonOptions);
+        var elenaForEmployee = await employeeClient.GetFromJsonAsync<UserDirectoryItemDto>("/api/users/usr-admin-elena", JsonOptions);
+        Assert.NotNull(elenaForEmployee);
+        Assert.Null(elenaForEmployee.Email);
+        Assert.Equal(Role.Admin, elenaForEmployee.Role);
+
+        using var adminClient = factory.CreateAuthenticatedClient(
+            email: "elena.rostova@acme-corp.internal",
+            role: "admin");
+        var elena = await adminClient.GetFromJsonAsync<User>("/api/users/usr-admin-elena", JsonOptions);
         Assert.NotNull(elena);
         Assert.Equal("elena.rostova@acme-corp.internal", elena.Email);
         Assert.Equal(Role.Admin, elena.Role);

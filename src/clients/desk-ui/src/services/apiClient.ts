@@ -16,6 +16,9 @@ import type {
   Role,
   SlotAvailability,
   SlotType,
+  TeamAttendanceStatus,
+  TeamBookingItem,
+  TeamMemberSummary,
   User,
   UserDirectoryItem,
   UserStats,
@@ -295,6 +298,7 @@ export interface FetchUsersParams {
   search?: string;
   department?: string;
   role?: Role;
+  managerId?: string;
   limit?: number;
   offset?: number;
 }
@@ -340,11 +344,81 @@ export function createUserApi(payload: {
   department?: string;
   jobTitle?: string;
   avatarColor?: string;
+  managerId?: string;
 }): Promise<User> {
   return apiRequest<User>('/api/users', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+export function updateUserManagerApi(userId: string, managerId: string | null): Promise<User> {
+  return apiRequest<User>(`/api/users/${encodeURIComponent(userId)}/manager`, {
+    method: 'PATCH',
+    body: JSON.stringify({ managerId }),
+  });
+}
+
+// --- Manager Endpoints (/api/manager) ---
+
+export interface FetchManagerTeamParams {
+  date?: string;
+  search?: string;
+  locationId?: string;
+  status?: TeamAttendanceStatus;
+  managerId?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export function fetchManagerTeam(
+  params?: FetchManagerTeamParams,
+  options?: ApiCallOptions
+): Promise<TeamMemberSummary[]> {
+  return apiRequest<TeamMemberSummary[]>(
+    `/api/manager/team${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | boolean | undefined>)}`,
+    options
+  );
+}
+
+export function fetchManagerTeamPage(
+  params?: FetchManagerTeamParams,
+  options?: ApiCallOptions
+): Promise<PaginatedResponse<TeamMemberSummary>> {
+  return apiRequestWithMeta<TeamMemberSummary>(
+    `/api/manager/team${buildQueryString(withNormalizedSearch(params) as Record<string, string | number | boolean | undefined>)}`,
+    options
+  );
+}
+
+export interface FetchManagerTeamBookingsParams {
+  from?: string;
+  to?: string;
+  locationId?: string;
+  userId?: string;
+  managerId?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export function fetchManagerTeamBookings(
+  params?: FetchManagerTeamBookingsParams,
+  options?: ApiCallOptions
+): Promise<TeamBookingItem[]> {
+  return apiRequest<TeamBookingItem[]>(
+    `/api/manager/team/bookings${buildQueryString(params as Record<string, string | number | boolean | undefined>)}`,
+    options
+  );
+}
+
+export function fetchManagerTeamBookingsPage(
+  params?: FetchManagerTeamBookingsParams,
+  options?: ApiCallOptions
+): Promise<PaginatedResponse<TeamBookingItem>> {
+  return apiRequestWithMeta<TeamBookingItem>(
+    `/api/manager/team/bookings${buildQueryString(params as Record<string, string | number | boolean | undefined>)}`,
+    options
+  );
 }
 
 export function fetchUserById(id: string): Promise<User> {

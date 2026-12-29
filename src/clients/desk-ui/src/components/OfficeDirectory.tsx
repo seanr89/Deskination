@@ -123,6 +123,10 @@ export const OfficeDirectory: React.FC = () => {
                       <span className="text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded font-medium">
                         Admin
                       </span>
+                    ) : user.role === 'manager' ? (
+                      <span className="text-[10px] text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded font-medium">
+                        Manager
+                      </span>
                     ) : null}
                   </div>
                   <p className="text-xs text-slate-600 truncate">{user.jobTitle}</p>

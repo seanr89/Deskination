@@ -1,4 +1,4 @@
-export type Role = 'employee' | 'admin' | 'owner';
+export type Role = 'employee' | 'manager' | 'admin' | 'owner';
 
 export type SlotType = 'morning' | 'afternoon' | 'full_day';
 
@@ -10,10 +10,58 @@ export interface UserDirectoryItem {
   department: string;
   jobTitle: string;
   avatarColor: string;
+  managerId?: string;
 }
 
 export interface User extends UserDirectoryItem {
   email: string;
+}
+
+export type TeamAttendanceStatus = 'in_office' | 'pending_approval' | 'remote';
+
+export interface TeamMemberBookingPreview {
+  id: string;
+  deskId: string;
+  deskCode: string;
+  deskName: string;
+  locationId: string;
+  locationName: string;
+  floorId: string;
+  floorName: string;
+  date: string;
+  slot: SlotType;
+  status: BookingStatus;
+}
+
+export interface TeamMemberSummary {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  department: string;
+  jobTitle: string;
+  avatarColor: string;
+  managerId?: string;
+  todayBookings: TeamMemberBookingPreview[];
+  attendanceStatus: TeamAttendanceStatus;
+}
+
+export interface TeamBookingItem {
+  id: string;
+  deskId: string;
+  deskCode: string;
+  deskName: string;
+  locationId: string;
+  locationName: string;
+  floorId: string;
+  floorName: string;
+  userId: string;
+  userName: string;
+  userDepartment: string;
+  date: string;
+  slot: SlotType;
+  status: BookingStatus;
+  createdAt: string;
 }
 
 export type DeskType = 

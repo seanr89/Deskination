@@ -31,6 +31,16 @@ const employeeUser: User = {
   avatarColor: 'bg-indigo-600',
 };
 
+const managerUser: User = {
+  id: 'usr-mgr-1',
+  name: 'Priya Patel',
+  email: 'priya.patel@deskination.io',
+  role: 'manager',
+  department: 'Core Infrastructure',
+  jobTitle: 'Engineering Manager',
+  avatarColor: 'bg-teal-600',
+};
+
 const adminUser: User = {
   id: 'usr-admin-1',
   name: 'Elena Rostova',
@@ -176,7 +186,7 @@ describe('UserProfileView', () => {
     vi.clearAllMocks();
   });
 
-  it('renders employee profile details, preferred hub, and employee role access', () => {
+  it('renders staff profile details, preferred hub, and staff role access', () => {
     mockedUseDeskBooking.mockReturnValue(
       createDeskContextMock({ currentUser: employeeUser })
     );
@@ -190,9 +200,27 @@ describe('UserProfileView', () => {
     expect(html).toContain('alex.morgan@deskination.io');
     expect(html).toContain('Engineering');
     expect(html).toContain('Senior Software Engineer');
-    expect(html).toContain('Workspace Employee');
+    expect(html).toContain('Workspace Staff');
     expect(html).toContain('Belfast Hub (Titanic Quarter) (Belfast)');
     expect(html).toContain('BFS-201');
+    expect(html).toContain('Manager role required');
+    expect(html).toContain('Admin role required');
+  });
+
+  it('renders Team Manager badge and team permission enabled when role is manager', () => {
+    mockedUseDeskBooking.mockReturnValue(
+      createDeskContextMock({ currentUser: managerUser })
+    );
+    mockedUseAuth.mockReturnValue(
+      createAuthMock({ workspaceUser: managerUser })
+    );
+
+    const html = renderToStaticMarkup(<UserProfileView />);
+
+    expect(html).toContain('Priya Patel');
+    expect(html).toContain('Team Manager');
+    expect(html).toContain('View My Team roster &amp; direct-report schedules');
+    expect(html).not.toContain('Manager role required');
     expect(html).toContain('Admin role required');
   });
 

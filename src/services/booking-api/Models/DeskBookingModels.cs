@@ -6,12 +6,16 @@ namespace BookingApi.Models;
 public enum Role
 {
     [JsonStringEnumMemberName("employee")] Employee,
+    [JsonStringEnumMemberName("manager")] Manager,
     [JsonStringEnumMemberName("admin")] Admin,
     [JsonStringEnumMemberName("owner")] Owner
 }
 
 public static class RoleExtensions
 {
+    public static bool HasManagerPrivileges(this Role role) =>
+        role is Role.Manager or Role.Admin or Role.Owner;
+
     public static bool HasAdminPrivileges(this Role role) =>
         role is Role.Admin or Role.Owner;
 
@@ -83,7 +87,8 @@ public sealed record User(
     Role Role,
     string Department,
     string JobTitle,
-    string AvatarColor
+    string AvatarColor,
+    string? ManagerId = null
 );
 
 public sealed record DeskPosition(double X, double Y);
@@ -214,7 +219,54 @@ public sealed record UserDirectoryItemDto(
     string JobTitle,
     string AvatarColor,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? Email = null
+    string? Email = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? ManagerId = null
+);
+
+public sealed record TeamMemberBookingPreviewDto(
+    string Id,
+    string DeskId,
+    string DeskCode,
+    string DeskName,
+    string LocationId,
+    string LocationName,
+    string FloorId,
+    string FloorName,
+    string Date,
+    SlotType Slot,
+    BookingStatus Status
+);
+
+public sealed record TeamMemberSummaryDto(
+    string Id,
+    string Name,
+    string Email,
+    Role Role,
+    string Department,
+    string JobTitle,
+    string AvatarColor,
+    string? ManagerId,
+    IReadOnlyList<TeamMemberBookingPreviewDto> TodayBookings,
+    string AttendanceStatus
+);
+
+public sealed record TeamBookingItemDto(
+    string Id,
+    string DeskId,
+    string DeskCode,
+    string DeskName,
+    string LocationId,
+    string LocationName,
+    string FloorId,
+    string FloorName,
+    string UserId,
+    string UserName,
+    string UserDepartment,
+    string Date,
+    SlotType Slot,
+    BookingStatus Status,
+    string CreatedAt
 );
 
 public sealed record BookedBySlotInfo(
@@ -311,7 +363,12 @@ public sealed record CreateUserRequest(
     Role? Role = null,
     string? Department = null,
     string? JobTitle = null,
-    string? AvatarColor = null
+    string? AvatarColor = null,
+    string? ManagerId = null
+);
+
+public sealed record UpdateUserManagerRequest(
+    string? ManagerId = null
 );
 
 public sealed record CreateLocationRequest(

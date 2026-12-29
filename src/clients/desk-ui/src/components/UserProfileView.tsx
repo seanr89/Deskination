@@ -20,8 +20,9 @@ import {
   Clock,
   Fingerprint,
   Crown,
+  Users,
 } from 'lucide-react';
-import { hasAdminAccess, isOwnerRole } from '../utils/roleUtils';
+import { getRoleBadgeLabel, getRoleDisplayLabel, hasAdminAccess, hasManagerAccess, isOwnerRole } from '../utils/roleUtils';
 
 interface PermissionItem {
   label: string;
@@ -58,6 +59,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
 
   const isOwner = isOwnerRole(currentUser.role);
   const isAdmin = hasAdminAccess(currentUser.role);
+  const isManager = hasManagerAccess(currentUser.role);
   const initials = getInitials(currentUser.name);
 
   let preferredLocationId = currentLocationId;
@@ -108,6 +110,14 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     },
   ];
 
+  const managerPermissions: PermissionItem[] = [
+    {
+      label: 'View My Team roster & direct-report schedules',
+      description: 'See daily office status, upcoming desk bookings, email addresses, and attendance stats for direct reports (read-only).',
+      granted: isManager,
+    },
+  ];
+
   const adminPermissions: PermissionItem[] = [
     {
       label: 'Approve or reject pending desk requests',
@@ -135,7 +145,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     },
   ];
 
-  const allPermissions = [...employeePermissions, ...adminPermissions];
+  const allPermissions = [...employeePermissions, ...managerPermissions, ...adminPermissions];
 
   return (
     <div className="space-y-6">
@@ -163,6 +173,8 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                       ? 'bg-amber-50 text-amber-900 border-amber-200'
                       : isAdmin
                       ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                      : isManager
+                      ? 'bg-teal-50 text-teal-800 border-teal-200'
                       : 'bg-slate-100 text-slate-800 border-slate-200'
                   }`}
                 >
@@ -170,14 +182,12 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                     <Crown className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
                   ) : isAdmin ? (
                     <Shield className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
+                  ) : isManager ? (
+                    <Users className="w-3.5 h-3.5 text-teal-600" aria-hidden="true" />
                   ) : (
                     <UserIcon className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
                   )}
-                  {isOwner
-                    ? 'Platform Owner'
-                    : isAdmin
-                    ? 'Office Operations Admin'
-                    : 'Workspace Employee'}
+                  {getRoleBadgeLabel(currentUser.role)}
                 </span>
               </div>
               <p className="text-sm text-slate-600">
@@ -380,7 +390,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
             </div>
             <span className="text-xs font-medium text-slate-500">
               Current role:{' '}
-              <strong className="text-slate-900 uppercase">{currentUser.role}</strong>
+              <strong className="text-slate-900 uppercase">{getRoleDisplayLabel(currentUser.role)}</strong>
             </span>
           </div>
 
@@ -388,8 +398,10 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
             {isOwner
               ? 'Your account has Platform Owner access—the highest privilege tier—granting full organization-wide administration, role governance, and unrestricted desk booking capabilities.'
               : isAdmin
-              ? 'Your account has Office Operations Admin access, granting full workspace management privileges alongside standard employee desk booking capabilities.'
-              : 'Your account has Workspace Employee access. You can book available desks, submit approval requests, and view office attendance.'}
+              ? 'Your account has Office Operations Admin access, granting full workspace management privileges alongside team visibility and standard staff desk booking capabilities.'
+              : isManager
+              ? 'Your account has Team Manager access, granting read-only visibility into your direct reports’ office attendance, upcoming schedules, email addresses, and booking stats alongside standard staff booking capabilities.'
+              : 'Your account has Workspace Staff access. You can book available desks, submit approval requests, and view office attendance.'}
           </p>
 
           <ul className="divide-y divide-slate-100">
@@ -429,7 +441,11 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                       : 'bg-slate-50 text-slate-500 border-slate-200'
                   }`}
                 >
-                  {permission.granted ? 'Enabled' : 'Admin role required'}
+                  {permission.granted
+                    ? 'Enabled'
+                    : permission.requiresAdmin
+                    ? 'Admin role required'
+                    : 'Manager role required'}
                 </span>
               </li>
             ))}
