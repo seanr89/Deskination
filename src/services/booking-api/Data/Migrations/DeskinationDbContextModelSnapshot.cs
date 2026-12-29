@@ -121,6 +121,22 @@ namespace BookingApi.Data.Migrations
                         .IsDescending()
                         .HasDatabaseName("IX_Bookings_Date_CreatedAt_Id_Desc");
 
+                    b.HasIndex(new[] { "DeskId", "Date" }, "IX_Bookings_DeskId_Date_Active")
+                        .HasFilter("\"Status\" <> 'Cancelled' AND \"Status\" <> 'Rejected'");
+
+                    b.HasIndex(new[] { "LocationId", "Date" }, "IX_Bookings_LocationId_Date_Active")
+                        .HasFilter("\"Status\" <> 'Cancelled' AND \"Status\" <> 'Rejected'");
+
+                    b.HasIndex(new[] { "LocationId", "FloorId", "Date" }, "IX_Bookings_LocationId_FloorId_Date_Active")
+                        .HasFilter("\"Status\" <> 'Cancelled' AND \"Status\" <> 'Rejected'");
+
+                    b.HasIndex(new[] { "Date", "CreatedAt", "Id" }, "IX_Bookings_PendingApproval_Date_CreatedAt")
+                        .IsDescending()
+                        .HasFilter("\"Status\" = 'PendingApproval'");
+
+                    b.HasIndex(new[] { "UserId", "Date" }, "IX_Bookings_UserId_Date_Active")
+                        .HasFilter("\"Status\" <> 'Cancelled' AND \"Status\" <> 'Rejected'");
+
                     b.ToTable("Bookings");
                 });
 
@@ -188,7 +204,12 @@ namespace BookingApi.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("DesignatedUserId")
+                        .HasFilter("\"DesignatedUserId\" IS NOT NULL");
+
                     b.HasIndex("LocationId", "FloorId");
+
+                    b.HasIndex("LocationId", "Status");
 
                     b.ToTable("Desks");
                 });
@@ -276,6 +297,8 @@ namespace BookingApi.Data.Migrations
                         .IsUnique();
 
                     b.HasIndex("ManagerId");
+
+                    b.HasIndex("Role");
 
                     b.ToTable("Users");
                 });

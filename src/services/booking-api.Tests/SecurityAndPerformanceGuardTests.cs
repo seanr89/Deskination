@@ -438,6 +438,53 @@ public sealed class SecurityAndPerformanceGuardTests(TestWebApplicationFactory f
         Assert.Contains("PostgresUpdateFloorElementsSql", updateElementsBody, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ConflictAndAvailabilityEndpoints_FilterInactiveBookingsInSql()
+    {
+        var apiRoot = LocateBookingApiDirectory();
+
+        var bookingsSource = File.ReadAllText(Path.Combine(apiRoot, "Endpoints", "BookingsEndpoints.cs"));
+        var createBookingBody = ExtractMapHandlerBody(bookingsSource, "group.MapPost(\"/\"");
+        var updateBookingBody = ExtractMapHandlerBody(bookingsSource, "group.MapPut(\"/{id}\"");
+        var approveBookingBody = ExtractMapHandlerBody(bookingsSource, "group.MapPost(\"/{id}/approve\"");
+
+        foreach (var (name, body) in new[]
+                 {
+                     ("Bookings POST /", createBookingBody),
+                     ("Bookings PUT /{id}", updateBookingBody),
+                     ("Bookings POST /{id}/approve", approveBookingBody)
+                 })
+        {
+            Assert.True(
+                body.Contains("b.Status != BookingStatus.Cancelled", StringComparison.Ordinal) &&
+                body.Contains("b.Status != BookingStatus.Rejected", StringComparison.Ordinal),
+                $"{name} must exclude Cancelled and Rejected bookings in SQL.");
+        }
+
+        var desksSource = File.ReadAllText(Path.Combine(apiRoot, "Endpoints", "DesksEndpoints.cs"));
+        var desksAvailabilityBody = ExtractMapHandlerBody(desksSource, "group.MapGet(\"/availability\"");
+        var deskAvailabilityBody = ExtractMapHandlerBody(desksSource, "group.MapGet(\"/{id}/availability\"");
+
+        foreach (var (name, body) in new[]
+                 {
+                     ("Desks GET /availability", desksAvailabilityBody),
+                     ("Desks GET /{id}/availability", deskAvailabilityBody)
+                 })
+        {
+            Assert.True(
+                body.Contains("b.Status != BookingStatus.Cancelled", StringComparison.Ordinal) &&
+                body.Contains("b.Status != BookingStatus.Rejected", StringComparison.Ordinal),
+                $"{name} must exclude Cancelled and Rejected bookings in SQL.");
+        }
+
+        var workspaceSource = File.ReadAllText(Path.Combine(apiRoot, "Endpoints", "WorkspaceEndpoints.cs"));
+        var analyticsBody = ExtractMapHandlerBody(workspaceSource, "group.MapGet(\"/analytics\"");
+        Assert.True(
+            analyticsBody.Contains("b.Status != BookingStatus.Cancelled", StringComparison.Ordinal) &&
+            analyticsBody.Contains("b.Status != BookingStatus.Rejected", StringComparison.Ordinal),
+            "Workspace GET /analytics must exclude Cancelled and Rejected bookings in SQL.");
+    }
+
     private static string ExtractMapHandlerBody(string fileContent, string mapSignature)
     {
         var start = fileContent.IndexOf(mapSignature, StringComparison.Ordinal);
