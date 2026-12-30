@@ -25,7 +25,7 @@ All C# models and DTOs in `src/services/booking-api/Models/DeskBookingModels.cs`
 - **Firebase JWT Bearer (`AddFirebaseAuthentication`)**:
   - Reads `Firebase:ProjectId` (default `"officewho-53cec"`), configuring `Authority = https://securetoken.google.com/{ProjectId}` and `ValidAudience = {ProjectId}`.
   - Extracts UID (`user_id`, `ClaimTypes.NameIdentifier`, `sub`) and email (`email`, `ClaimTypes.Email`).
-  - Registers `AuthPolicies.EmployeeOrAdmin` (`RequireAuthenticatedUser()`), `AuthPolicies.AdminOnly` (`AdminRoleAuthorizationHandler`: verified claims `role=admin`/`owner`, `admin=true`, `owner=true`, `elena.rostova@acme-corp.internal`, `BootstrapOwner:Email`, or DB `Role.Admin`/`Role.Owner`), and `AuthPolicies.OwnerOnly` (`OwnerRoleAuthorizationHandler`: `role=owner`, `owner=true`, `BootstrapOwner:Email` defaulting to `seanrafferty89@gmail.com`, or DB `Role.Owner`).
+  - Registers `AuthPolicies.EmployeeOrAdmin` (`RequireAuthenticatedUser()`), `AuthPolicies.AdminOnly` (`AdminRoleAuthorizationHandler`: verified claims `role=admin`/`owner`, `admin=true`, `owner=true`, `elena.rostova@acme-corp.internal`, `BootstrapOwner:Email`, or DB `Role.Admin`/`Role.Owner`), and `AuthPolicies.OwnerOnly` (`OwnerRoleAuthorizationHandler`: `role=owner`, `owner=true`, `BootstrapOwner:Email` defaulting to `srafferty89@gmail.com`, or DB `Role.Owner`).
   - `ResolveAuthenticatedUserAsync(db)` / `ResolveWorkspaceUserAsync(db)` queries `db.Users` via targeted email or UID lookup (without loading the full `Users` table) and synthesizes a fallback profile if not yet persisted.
 - **Testability**: `Program.cs` ends with `public partial class Program;` for `WebApplicationFactory<Program>`.
 

@@ -220,7 +220,7 @@ describe('authService', () => {
         {
           id: 'usr-owner-sean',
           name: 'Sean Rafferty',
-          email: 'seanrafferty89@gmail.com',
+          email: 'srafferty89@gmail.com',
           role: 'owner',
           department: 'Platform & Executive Leadership',
           jobTitle: 'Platform Owner',
@@ -230,7 +230,7 @@ describe('authService', () => {
 
       const seanFbUser = createMockFirebaseUser({
         uid: 'fb-sean-1',
-        email: 'SEANRAFFERTY89@GMAIL.COM',
+        email: 'SRAFFERTY89@GMAIL.COM',
       });
 
       expect(mapFirebaseUserToWorkspaceUser(seanFbUser, ownerUsers).role).toBe('owner');

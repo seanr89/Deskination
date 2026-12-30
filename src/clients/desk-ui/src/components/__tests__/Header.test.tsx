@@ -54,7 +54,7 @@ const adminUser: User = {
 const ownerUser: User = {
   id: 'usr-owner-sean',
   name: 'Sean Rafferty',
-  email: 'seanrafferty89@gmail.com',
+  email: 'srafferty89@gmail.com',
   role: 'owner',
   department: 'Platform & Executive Leadership',
   jobTitle: 'Platform Owner',
@@ -164,13 +164,15 @@ describe('Header', () => {
     );
 
     expect(html).toContain('Deskination');
-    expect(html).toContain('Hybrid Workspace');
+    expect(html).not.toContain('Hybrid Workspace');
     expect(html).toContain('Book a Desk');
     expect(html).toContain('My Dashboard');
     expect(html).toContain('Office Directory');
     expect(html).not.toContain('My Team');
     expect(html).not.toContain('Office Management');
-    expect(html).toContain('Firebase Auth');
+    expect(html).toContain('aria-label="Authenticated via Firebase Auth"');
+    expect(html).toContain('title="Authenticated via Firebase Auth"');
+    expect(html).not.toContain('Firebase Auth</span>');
     expect(html).toContain('Alex Morgan');
     expect(html).toContain('Engineering');
     expect(html).toContain('AM');

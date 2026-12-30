@@ -145,7 +145,7 @@ On **Azure App Service (Linux)**, nested JSON keys in [`appsettings.json`](../sr
 
 | App Setting | Required | Default in Code / `appsettings.json` | Production Guidance |
 | :--- | :--- | :--- | :--- |
-| `BootstrapOwner__Email` | Recommended | `seanrafferty89@gmail.com` | Set explicitly to your organization's platform owner email (`BootstrapOwnerOptions` in [`Auth/FirebaseAuthExtensions.cs`](../src/services/booking-api/Auth/FirebaseAuthExtensions.cs)). |
+| `BootstrapOwner__Email` | Recommended | `srafferty89@gmail.com` | Set explicitly to your organization's platform owner email (`BootstrapOwnerOptions` in [`Auth/FirebaseAuthExtensions.cs`](../src/services/booking-api/Auth/FirebaseAuthExtensions.cs)). |
 | `BootstrapOwner__Id` | Optional | `usr-owner-sean` | User ID created/upgraded on startup by `DeskinationSeeder.EnsureBootstrapOwnerAsync`. |
 | `BootstrapOwner__Name` | Optional | `Sean Rafferty` | Display name for the bootstrap owner. |
 | `BootstrapOwner__Department` | Optional | `Platform & Executive Leadership` | Department for the bootstrap owner. |

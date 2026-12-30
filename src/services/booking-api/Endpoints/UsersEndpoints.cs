@@ -219,12 +219,15 @@ public static class UsersEndpoints
                 candidateIds,
                 cancellationToken);
 
+            var bootstrapRole = FirebaseAuthExtensions.TryResolveBootstrapRole(callerEmail, ownerOptions);
             var isBootstrapOwner =
-                string.Equals(callerEmail, ownerOptions.NormalizedEmail, StringComparison.OrdinalIgnoreCase) ||
+                bootstrapRole == Role.Owner ||
                 string.Equals(existing?.Id, ownerOptions.NormalizedId, StringComparison.OrdinalIgnoreCase);
 
             var effectiveRole = isBootstrapOwner
                 ? Role.Owner
+                : bootstrapRole.HasValue
+                ? RoleExtensions.MaxRole(bootstrapRole.Value, RoleExtensions.MaxRole(serverRole, existing?.Role ?? Role.Employee))
                 : RoleExtensions.MaxRole(serverRole, existing?.Role ?? Role.Employee);
 
             var normalizedExistingEmail = existing?.Email.Trim().ToLowerInvariant();
@@ -321,8 +324,9 @@ public static class UsersEndpoints
                 candidateIds,
                 cancellationToken);
 
+            var targetBootstrapRole = FirebaseAuthExtensions.TryResolveBootstrapRole(emailLower, ownerOptions);
             var isBootstrapOwnerTarget =
-                string.Equals(emailLower, ownerOptions.NormalizedEmail, StringComparison.OrdinalIgnoreCase) ||
+                targetBootstrapRole == Role.Owner ||
                 string.Equals(existing?.Id, ownerOptions.NormalizedId, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(requestedId, ownerOptions.NormalizedId, StringComparison.OrdinalIgnoreCase);
 

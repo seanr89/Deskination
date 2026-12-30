@@ -1561,7 +1561,7 @@ public sealed class BookingApiIntegrationTests
             email: "elena.rostova@acme-corp.internal",
             role: "admin");
 
-        // 1. Default seeded users include seanrafferty89@gmail.com with wire role "owner"
+        // 1. Default seeded users include srafferty89@gmail.com with wire role "owner"
         var usersJson = await adminClient.GetFromJsonAsync<JsonElement>("/api/users");
         var usersArray = usersJson.EnumerateArray().ToList();
         var ownerEntry = usersArray.SingleOrDefault(u =>
@@ -1570,7 +1570,7 @@ public sealed class BookingApiIntegrationTests
         Assert.Equal("owner", ownerEntry.GetProperty("role").GetString());
         Assert.Equal(BootstrapOwnerOptions.DefaultId, ownerEntry.GetProperty("id").GetString());
 
-        // 2. Simulate an already-populated DB where seanrafferty89@gmail.com was downgraded to Employee
+        // 2. Simulate an already-populated DB where srafferty89@gmail.com was downgraded to Employee
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
@@ -1579,7 +1579,7 @@ public sealed class BookingApiIntegrationTests
             await db.SaveChangesAsync();
         }
 
-        // Re-running EnsureSeededAsync on a non-empty database upgrades seanrafferty89@gmail.com back to Owner
+        // Re-running EnsureSeededAsync on a non-empty database upgrades srafferty89@gmail.com back to Owner
         await DeskinationSeeder.EnsureSeededAsync(factory.Services);
 
         using (var verifyScope = factory.Services.CreateScope())
@@ -1606,7 +1606,7 @@ public sealed class BookingApiIntegrationTests
             Assert.Equal(Role.Owner, reseeded.Role);
         }
 
-        // 4. Workspace reset retains seanrafferty89@gmail.com as Owner
+        // 4. Workspace reset retains srafferty89@gmail.com as Owner
         var resetRes = await adminClient.PostAsync("/api/workspace/reset", null);
         Assert.Equal(HttpStatusCode.OK, resetRes.StatusCode);
 
@@ -1622,9 +1622,9 @@ public sealed class BookingApiIntegrationTests
     {
         await using var factory = new TestWebApplicationFactory();
 
-        // Owner signs in with a standard Firebase employee claim; backend reconciles seanrafferty89@gmail.com as Owner
+        // Owner signs in with a standard Firebase employee claim; backend reconciles srafferty89@gmail.com as Owner
         using var seanClient = factory.CreateAuthenticatedClient(
-            email: "SEANRAFFERTY89@GMAIL.COM",
+            email: "SRAFFERTY89@GMAIL.COM",
             role: "employee",
             uid: "firebase-sean-owner");
 
@@ -1643,12 +1643,12 @@ public sealed class BookingApiIntegrationTests
         Assert.Equal(HttpStatusCode.OK, (await elenaAdminClient.GetAsync("/api/auth/admin-check")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await elenaAdminClient.GetAsync("/api/auth/owner-check")).StatusCode);
 
-        // 2. PUT /api/users/me cannot demote seanrafferty89@gmail.com even with Role=Employee in payload
+        // 2. PUT /api/users/me cannot demote srafferty89@gmail.com even with Role=Employee in payload
         var selfSyncRes = await seanClient.PutAsJsonAsync(
             "/api/users/me",
             new UpsertUserRequest(
                 Name: "Sean Rafferty",
-                Email: "seanrafferty89@gmail.com",
+                Email: "srafferty89@gmail.com",
                 Department: "Platform & Executive Leadership",
                 JobTitle: "Platform Owner",
                 Role: Role.Employee),
@@ -1657,7 +1657,7 @@ public sealed class BookingApiIntegrationTests
         var syncedOwner = await selfSyncRes.Content.ReadFromJsonAsync<User>(JsonOptions);
         Assert.NotNull(syncedOwner);
         Assert.Equal(Role.Owner, syncedOwner.Role);
-        Assert.Equal("seanrafferty89@gmail.com", syncedOwner.Email);
+        Assert.Equal("srafferty89@gmail.com", syncedOwner.Email);
 
         // 3. Regular Admin cannot create or modify Owner accounts via POST /api/users
         var createOwnerByAdmin = await elenaAdminClient.PostAsJsonAsync(
@@ -1675,7 +1675,7 @@ public sealed class BookingApiIntegrationTests
             new CreateUserRequest(
                 Id: BootstrapOwnerOptions.DefaultId,
                 Name: "Downgrade Sean",
-                Email: "seanrafferty89@gmail.com",
+                Email: "srafferty89@gmail.com",
                 Role: Role.Employee),
             JsonOptions);
         Assert.Equal(HttpStatusCode.Forbidden, modifyBootstrapOwnerByAdmin.StatusCode);
@@ -1692,6 +1692,69 @@ public sealed class BookingApiIntegrationTests
         var action = await ownerBookingRes.Content.ReadFromJsonAsync<BookingActionResponse>(JsonOptions);
         Assert.NotNull(action?.Booking);
         Assert.Equal(BookingStatus.Confirmed, action.Booking.Status);
+    }
+
+    [Fact]
+    public async Task BootstrapTestAccounts_AreSeededReconciledAndEnforcedWithExpectedRoles()
+    {
+        await using var factory = new TestWebApplicationFactory();
+
+        // 1. Verify seeding creates all 4 test accounts with their expected roles
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            var testUser = await db.Users.AsNoTracking().SingleAsync(u => u.Email == "testuser@email.com");
+            var testManager = await db.Users.AsNoTracking().SingleAsync(u => u.Email == "testmanager@email.com");
+            var testAdmin = await db.Users.AsNoTracking().SingleAsync(u => u.Email == "testadmin@email.com");
+            var testOwner = await db.Users.AsNoTracking().SingleAsync(u => u.Email == "testowner@email.com");
+
+            Assert.Equal(Role.Employee, testUser.Role);
+            Assert.Equal(Role.Manager, testManager.Role);
+            Assert.Equal(Role.Admin, testAdmin.Role);
+            Assert.Equal(Role.Owner, testOwner.Role);
+
+            // Mutate roles in DB to verify reconciliation restores them
+            db.Users.Update(testUser with { Role = Role.Admin });
+            db.Users.Update(testManager with { Role = Role.Employee });
+            db.Users.Update(testAdmin with { Role = Role.Employee });
+            db.Users.Update(testOwner with { Role = Role.Employee });
+            await db.SaveChangesAsync();
+        }
+
+        await DeskinationSeeder.EnsureSeededAsync(factory.Services);
+
+        using (var verifyScope = factory.Services.CreateScope())
+        {
+            var db = verifyScope.ServiceProvider.GetRequiredService<DeskinationDbContext>();
+            Assert.Equal(Role.Employee, (await db.Users.AsNoTracking().SingleAsync(u => u.Email == "testuser@email.com")).Role);
+            Assert.Equal(Role.Manager, (await db.Users.AsNoTracking().SingleAsync(u => u.Email == "testmanager@email.com")).Role);
+            Assert.Equal(Role.Admin, (await db.Users.AsNoTracking().SingleAsync(u => u.Email == "testadmin@email.com")).Role);
+            Assert.Equal(Role.Owner, (await db.Users.AsNoTracking().SingleAsync(u => u.Email == "testowner@email.com")).Role);
+        }
+
+        // 2. Verify auth resolution & policy checks regardless of Firebase claim
+        using var userClient = factory.CreateAuthenticatedClient(email: "testuser@email.com", role: "employee", uid: "fb-test-user");
+        using var managerClient = factory.CreateAuthenticatedClient(email: "testmanager@email.com", role: "employee", uid: "fb-test-manager");
+        using var adminClient = factory.CreateAuthenticatedClient(email: "testadmin@email.com", role: "employee", uid: "fb-test-admin");
+        using var ownerClient = factory.CreateAuthenticatedClient(email: "TESTOWNER@EMAIL.COM", role: "employee", uid: "fb-test-owner");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await userClient.GetAsync("/api/auth/admin-check")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await managerClient.GetAsync("/api/auth/admin-check")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync("/api/auth/admin-check")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await adminClient.GetAsync("/api/auth/owner-check")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await ownerClient.GetAsync("/api/auth/admin-check")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await ownerClient.GetAsync("/api/auth/owner-check")).StatusCode);
+
+        // 3. Verify GET /api/users/me returns the mapped role for each account
+        var meUser = await userClient.GetFromJsonAsync<User>("/api/users/me", JsonOptions);
+        var meManager = await managerClient.GetFromJsonAsync<User>("/api/users/me", JsonOptions);
+        var meAdmin = await adminClient.GetFromJsonAsync<User>("/api/users/me", JsonOptions);
+        var meOwner = await ownerClient.GetFromJsonAsync<User>("/api/users/me", JsonOptions);
+
+        Assert.Equal(Role.Employee, meUser?.Role);
+        Assert.Equal(Role.Manager, meManager?.Role);
+        Assert.Equal(Role.Admin, meAdmin?.Role);
+        Assert.Equal(Role.Owner, meOwner?.Role);
     }
 
     [Fact]

@@ -21,6 +21,13 @@ import {
   Fingerprint,
   Crown,
   Users,
+  ChevronDown,
+  Download,
+  FileText,
+  Edit3,
+  SlidersHorizontal,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import { getRoleBadgeLabel, getRoleDisplayLabel, hasAdminAccess, hasManagerAccess, isOwnerRole } from '../utils/roleUtils';
 
@@ -322,37 +329,46 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
               </h2>
             </div>
 
-            <dl className="space-y-3 text-xs">
-              <div>
-                <dt className="text-slate-500 font-medium">Authentication Provider</dt>
-                <dd className="text-slate-900 font-medium mt-0.5">Firebase Authentication</dd>
-              </div>
-              <div>
-                <dt className="text-slate-500 font-medium">Email Verification</dt>
-                <dd className="mt-0.5">
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
-                      firebaseUser?.emailVerified
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-slate-100 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    {firebaseUser?.emailVerified ? 'Verified' : 'Standard Session'}
-                  </span>
-                </dd>
-              </div>
-              <div>
-                <dt className="text-slate-500 font-medium flex items-center gap-1">
-                  <Fingerprint className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                  <span>Firebase UID</span>
-                </dt>
-                <dd className="mt-0.5">
-                  <code className="font-mono text-[11px] bg-slate-100 text-slate-800 px-1.5 py-0.5 rounded break-all">
-                    {firebaseUser?.uid || currentUser.id}
-                  </code>
-                </dd>
-              </div>
-            </dl>
+            <details className="group rounded-lg border border-slate-200 bg-slate-50/70">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 select-none [&::-webkit-details-marker]:hidden">
+                <span>Session details</span>
+                <ChevronDown
+                  className="w-4 h-4 text-slate-400 transition-transform duration-150 group-open:rotate-180"
+                  aria-hidden="true"
+                />
+              </summary>
+              <dl className="space-y-3 border-t border-slate-200 px-3 py-3 text-xs">
+                <div>
+                  <dt className="text-slate-500 font-medium">Authentication Provider</dt>
+                  <dd className="text-slate-900 font-medium mt-0.5">Firebase Authentication</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500 font-medium">Email Verification</dt>
+                  <dd className="mt-0.5">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                        firebaseUser?.emailVerified
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-slate-100 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {firebaseUser?.emailVerified ? 'Verified' : 'Standard Session'}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500 font-medium flex items-center gap-1">
+                    <Fingerprint className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                    <span>Firebase UID</span>
+                  </dt>
+                  <dd className="mt-0.5">
+                    <code className="font-mono text-[11px] bg-white text-slate-800 px-1.5 py-0.5 rounded border border-slate-200 break-all">
+                      {firebaseUser?.uid || currentUser.id}
+                    </code>
+                  </dd>
+                </div>
+              </dl>
+            </details>
 
             <div className="pt-2 border-t border-slate-100 space-y-2">
               {onOpenCookiePreferences && (
@@ -452,6 +468,102 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
           </ul>
         </section>
       </div>
+
+      {/* UK GDPR Data Privacy Controls (Placeholder) */}
+      <section
+        aria-labelledby="uk-gdpr-heading"
+        className="bg-white rounded-xl border border-slate-200 p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Shield className="w-4 h-4 text-amber-600" aria-hidden="true" />
+            <h2 id="uk-gdpr-heading" className="text-sm font-semibold text-slate-900">
+              Data Privacy &amp; UK GDPR Controls
+            </h2>
+          </div>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border bg-amber-50 text-amber-800 border-amber-200">
+            Not Yet Implemented
+          </span>
+        </div>
+
+        <div
+          role="note"
+          className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" aria-hidden="true" />
+          <p className="leading-relaxed">
+            <strong>Advisory — Not Yet Implemented:</strong> These UK GDPR data-subject rights
+            controls are placeholders for future functionality and are currently disabled. Data
+            access requests, exports, rectification, processing restrictions, and account erasure
+            are not yet active.
+          </p>
+        </div>
+
+        <ul className="divide-y divide-slate-100">
+          {[
+            {
+              title: 'Right of Access (Subject Access Request)',
+              description:
+                'Request a copy of the personal data and booking history held about your account.',
+              action: 'Request Data Access',
+              icon: FileText,
+            },
+            {
+              title: 'Right to Data Portability',
+              description:
+                'Download your profile, desk bookings, and preferences in a machine-readable format (JSON/CSV).',
+              action: 'Export My Data',
+              icon: Download,
+            },
+            {
+              title: 'Right to Rectification',
+              description:
+                'Submit corrections to inaccurate or incomplete personal details linked to your profile.',
+              action: 'Request Rectification',
+              icon: Edit3,
+            },
+            {
+              title: 'Right to Restrict or Object to Processing',
+              description:
+                'Manage restrictions or objections to non-essential processing of your workspace data.',
+              action: 'Manage Processing',
+              icon: SlidersHorizontal,
+            },
+            {
+              title: 'Right to Erasure (Right to be Forgotten)',
+              description:
+                'Request permanent deletion of your personal data and historical booking records.',
+              action: 'Request Erasure',
+              icon: Trash2,
+            },
+          ].map(control => {
+            const Icon = control.icon;
+            return (
+              <li
+                key={control.title}
+                className="py-3 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-3">
+                  <Icon className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" aria-hidden="true" />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800">{control.title}</div>
+                    <p className="text-xs text-slate-500 mt-0.5">{control.description}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  title="Not Yet Implemented"
+                  className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-slate-400 cursor-not-allowed"
+                >
+                  {control.action}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
     </div>
   );
 };
