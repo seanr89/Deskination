@@ -23,6 +23,15 @@ public static class DeskinationSeeder
     public static IReadOnlyList<User> InitialUsers { get; } =
     [
         CreateBootstrapOwnerUser(),
+        .. FirebaseAuthExtensions.BootstrapTestAccounts.Select(a => new User(
+            Id: a.Id,
+            Name: a.Name,
+            Email: a.Email,
+            Role: a.Role,
+            Department: a.Department,
+            JobTitle: a.JobTitle,
+            AvatarColor: a.AvatarColor
+        )),
         new(
             Id: "usr-admin-elena",
             Name: "Elena Rostova",
@@ -1041,6 +1050,49 @@ public static class DeskinationSeeder
         return existing;
     }
 
+    public static async Task EnsureBootstrapTestAccountsAsync(
+        DeskinationDbContext db,
+        CancellationToken cancellationToken = default)
+    {
+        var changed = false;
+
+        foreach (var account in FirebaseAuthExtensions.BootstrapTestAccounts)
+        {
+            var normalizedEmail = account.Email.Trim().ToLowerInvariant();
+            var existing = await db.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Email == normalizedEmail || u.Id == account.Id, cancellationToken);
+
+            if (existing is null)
+            {
+                db.Users.Add(new User(
+                    Id: account.Id,
+                    Name: account.Name,
+                    Email: normalizedEmail,
+                    Role: account.Role,
+                    Department: account.Department,
+                    JobTitle: account.JobTitle,
+                    AvatarColor: account.AvatarColor
+                ));
+                changed = true;
+            }
+            else if (existing.Role != account.Role || !string.Equals(existing.Email, normalizedEmail, StringComparison.Ordinal))
+            {
+                db.Users.Update(existing with
+                {
+                    Email = normalizedEmail,
+                    Role = account.Role
+                });
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+    }
+
     public static async Task EnsureSeededAsync(
         IServiceProvider services,
         CancellationToken cancellationToken = default)
@@ -1072,6 +1124,7 @@ public static class DeskinationSeeder
 
         await db.SaveChangesAsync(cancellationToken);
         await EnsureBootstrapOwnerAsync(db, ownerOptions, cancellationToken);
+        await EnsureBootstrapTestAccountsAsync(db, cancellationToken);
     }
 
     public static async Task<WorkspaceSnapshotResponse> ResetToDefaultsAsync(
@@ -1098,6 +1151,7 @@ public static class DeskinationSeeder
         db.ChangeTracker.Clear();
 
         await EnsureBootstrapOwnerAsync(db, ownerOptions, cancellationToken);
+        await EnsureBootstrapTestAccountsAsync(db, cancellationToken);
 
         var seededUsers = await db.Users.AsNoTracking().ToListAsync(cancellationToken);
 

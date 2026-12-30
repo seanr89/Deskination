@@ -31,14 +31,9 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
               <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm">
                 DN
               </div>
-              <div>
-                <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-                  Deskination
-                </span>
-                <span className="hidden sm:inline-block ml-2 text-xs font-normal text-slate-500">
-                  Hybrid Workspace
-                </span>
-              </div>
+              <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
+                Deskination
+              </span>
             </button>
           </div>
 
@@ -105,11 +100,12 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
           {/* Zone 3: 1 Primary Action & Profile */}
           <div className="flex items-center gap-2.5 shrink-0">
             <span
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium border bg-emerald-50 text-emerald-800 border-emerald-200"
+              role="img"
+              aria-label="Authenticated via Firebase Auth"
+              className="hidden sm:inline-flex items-center justify-center p-1.5 rounded-full border bg-emerald-50 text-emerald-800 border-emerald-200"
               title="Authenticated via Firebase Auth"
             >
-              <KeyRound className="w-3 h-3" aria-hidden="true" />
-              Firebase Auth
+              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
             </span>
 
             <button

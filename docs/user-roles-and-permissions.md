@@ -37,7 +37,7 @@ Authentication uses **Firebase Authentication** (`officewho-53cec`) issuing JWT 
    - `role=manager` or `manager=true` → `Manager`
    - Otherwise → `Employee` (Staff)
 2. **Bootstrap / configured privileged accounts**
-   - `BootstrapOwner:Email` (defaults to `seanrafferty89@gmail.com`) and `BootstrapOwner:Id` (`usr-owner-sean`) → always enforced as `Owner`.
+   - `BootstrapOwner:Email` (defaults to `srafferty89@gmail.com`) and `BootstrapOwner:Id` (`usr-owner-sean`) → always enforced as `Owner`.
    - Seeded fallback admin email `elena.rostova@acme-corp.internal` → recognized as `Admin` in `FirebaseAuthExtensions`.
 3. **Database `Users` table record**
    - Matched by normalized email (preferred) or candidate Firebase UID (`usr-{uid}` / `{uid}`).

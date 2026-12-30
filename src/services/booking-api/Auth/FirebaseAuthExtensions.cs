@@ -30,7 +30,7 @@ public sealed class FirebaseAuthOptions
 public sealed class BootstrapOwnerOptions
 {
     public const string SectionName = "BootstrapOwner";
-    public const string DefaultEmail = "seanrafferty89@gmail.com";
+    public const string DefaultEmail = "srafferty89@gmail.com";
     public const string DefaultId = "usr-owner-sean";
     public const string DefaultName = "Sean Rafferty";
     public const string DefaultDepartment = "Platform & Executive Leadership";
@@ -82,9 +82,86 @@ public sealed record AuthenticatedUserResponse(
     User Profile
 );
 
+public sealed record BootstrapAccountDefinition(
+    string Id,
+    string Name,
+    string Email,
+    Role Role,
+    string Department,
+    string JobTitle,
+    string AvatarColor
+);
+
 public static class FirebaseAuthExtensions
 {
     private const string DefaultAdminEmail = "elena.rostova@acme-corp.internal";
+
+    public static IReadOnlyList<BootstrapAccountDefinition> BootstrapTestAccounts { get; } =
+    [
+        new(
+            Id: "usr-test-user",
+            Name: "Test User",
+            Email: "testuser@email.com",
+            Role: Role.Employee,
+            Department: "QA & Testing",
+            JobTitle: "Staff Member",
+            AvatarColor: "bg-indigo-600"
+        ),
+        new(
+            Id: "usr-test-manager",
+            Name: "Test Manager",
+            Email: "testmanager@email.com",
+            Role: Role.Manager,
+            Department: "QA & Testing",
+            JobTitle: "Team Manager",
+            AvatarColor: "bg-rose-600"
+        ),
+        new(
+            Id: "usr-test-admin",
+            Name: "Test Admin",
+            Email: "testadmin@email.com",
+            Role: Role.Admin,
+            Department: "QA & Testing",
+            JobTitle: "Office Administrator",
+            AvatarColor: "bg-blue-700"
+        ),
+        new(
+            Id: "usr-test-owner",
+            Name: "Test Owner",
+            Email: "testowner@email.com",
+            Role: Role.Owner,
+            Department: "QA & Testing",
+            JobTitle: "Platform Owner",
+            AvatarColor: "bg-slate-900"
+        )
+    ];
+
+    public static Role? TryResolveBootstrapRole(
+        string? email,
+        BootstrapOwnerOptions? ownerOptions = null)
+    {
+        var trimmed = email?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return null;
+        }
+
+        var configuredOwnerEmail = ownerOptions?.NormalizedEmail ?? BootstrapOwnerOptions.DefaultEmail;
+        if (trimmed.Equals(configuredOwnerEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            return Role.Owner;
+        }
+
+        foreach (var account in BootstrapTestAccounts)
+        {
+            if (trimmed.Equals(account.Email, StringComparison.OrdinalIgnoreCase))
+            {
+                return account.Role;
+            }
+        }
+
+        return null;
+    }
 
     public static IServiceCollection AddFirebaseAuthentication(
         this IServiceCollection services,
@@ -178,14 +255,7 @@ public static class FirebaseAuthExtensions
         }
 
         var email = principal.GetEmail()?.Trim();
-        var configuredOwnerEmail = ownerOptions?.NormalizedEmail ?? BootstrapOwnerOptions.DefaultEmail;
-        if (!string.IsNullOrWhiteSpace(email) &&
-            email.Equals(configuredOwnerEmail, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return false;
+        return TryResolveBootstrapRole(email, ownerOptions) == Role.Owner;
     }
 
     public static bool IsAdminUser(
@@ -206,7 +276,8 @@ public static class FirebaseAuthExtensions
 
         var email = principal.GetEmail();
         if (!string.IsNullOrWhiteSpace(email) &&
-            email.Equals(DefaultAdminEmail, StringComparison.OrdinalIgnoreCase))
+            (email.Equals(DefaultAdminEmail, StringComparison.OrdinalIgnoreCase) ||
+             TryResolveBootstrapRole(email, ownerOptions) == Role.Admin))
         {
             return true;
         }
@@ -230,7 +301,8 @@ public static class FirebaseAuthExtensions
             return true;
         }
 
-        return false;
+        var email = principal.GetEmail();
+        return TryResolveBootstrapRole(email, ownerOptions) == Role.Manager;
     }
 
     public static Role ResolveRole(

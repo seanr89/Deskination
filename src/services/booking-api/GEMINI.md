@@ -16,7 +16,7 @@
 2. **Firebase JWT Authentication & Authorization (`Auth/FirebaseAuthExtensions.cs`)**:
    - Authority / Issuer: `https://securetoken.google.com/officewho-53cec`; Audience: `officewho-53cec`.
    - `GetFirebaseUid()` reads `user_id`, `ClaimTypes.NameIdentifier`, or `sub`; `GetEmail()` reads `email` or `ClaimTypes.Email`.
-   - Policies: `AuthPolicies.EmployeeOrAdmin` (authenticated user), `AuthPolicies.AdminOnly` (`role=admin`/`owner`, `admin=true`, `owner=true`, `elena.rostova@acme-corp.internal`, or `BootstrapOwner:Email`), and `AuthPolicies.OwnerOnly` (`role=owner`, `owner=true`, or `BootstrapOwner:Email` defaulting to `seanrafferty89@gmail.com`).
+   - Policies: `AuthPolicies.EmployeeOrAdmin` (authenticated user), `AuthPolicies.AdminOnly` (`role=admin`/`owner`, `admin=true`, `owner=true`, `elena.rostova@acme-corp.internal`, or `BootstrapOwner:Email`), and `AuthPolicies.OwnerOnly` (`role=owner`, `owner=true`, or `BootstrapOwner:Email` defaulting to `srafferty89@gmail.com`).
    - `ResolveWorkspaceUserAsync` matches callers against `db.Users` by email or `usr-{uid}` and synthesizes a fallback `User` if not yet persisted.
 3. **Persistence, Migrations, Rules & Seeding (`Data/`)**:
    - `DeskinationDbContext.cs` stores `Location.Floors` (`jsonb`), `Desk.Equipment`, and `Desk.Position` as camelCase JSON strings via EF Core `ValueConverter`/`ValueComparer`, and converts enums to strings.

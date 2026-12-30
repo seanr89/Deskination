@@ -54,7 +54,7 @@ const adminUser: User = {
 const ownerUser: User = {
   id: 'usr-owner-sean',
   name: 'Sean Rafferty',
-  email: 'seanrafferty89@gmail.com',
+  email: 'srafferty89@gmail.com',
   role: 'owner',
   department: 'Platform & Executive Leadership',
   jobTitle: 'Platform Owner',
@@ -205,6 +205,9 @@ describe('UserProfileView', () => {
     expect(html).toContain('BFS-201');
     expect(html).toContain('Manager role required');
     expect(html).toContain('Admin role required');
+    expect(html).toContain('<details ');
+    expect(html).not.toMatch(/<details[^>]*\sopen(=|\s|>)/);
+    expect(html).toContain('Session details');
   });
 
   it('renders Team Manager badge and team permission enabled when role is manager', () => {
@@ -251,9 +254,29 @@ describe('UserProfileView', () => {
     const html = renderToStaticMarkup(<UserProfileView />);
 
     expect(html).toContain('Sean Rafferty');
-    expect(html).toContain('seanrafferty89@gmail.com');
+    expect(html).toContain('srafferty89@gmail.com');
     expect(html).toContain('Platform Owner');
     expect(html).toContain('Approve or reject pending desk requests');
     expect(html).not.toContain('Admin role required');
+  });
+
+  it('renders disabled UK GDPR placeholder controls with a Not Yet Implemented advisory', () => {
+    mockedUseDeskBooking.mockReturnValue(
+      createDeskContextMock({ currentUser: employeeUser })
+    );
+    mockedUseAuth.mockReturnValue(
+      createAuthMock({ workspaceUser: employeeUser })
+    );
+
+    const html = renderToStaticMarkup(<UserProfileView />);
+
+    expect(html).toContain('Data Privacy &amp; UK GDPR Controls');
+    expect(html).toContain('Not Yet Implemented');
+    expect(html).toContain('Request Data Access');
+    expect(html).toContain('Export My Data');
+    expect(html).toContain('Request Rectification');
+    expect(html).toContain('Manage Processing');
+    expect(html).toContain('Request Erasure');
+    expect(html).toContain('disabled=""');
   });
 });
