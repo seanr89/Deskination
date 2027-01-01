@@ -140,7 +140,6 @@ export const AdminConsole: React.FC = () => {
   const [deskFormDesignatedUserId, setDeskFormDesignatedUserId] = useState('');
   const [deskFormDesignatedDepartment, setDeskFormDesignatedDepartment] = useState('');
   const [deskFormRequiresApproval, setDeskFormRequiresApproval] = useState(false);
-  const [deskFormEquipment, setDeskFormEquipment] = useState('Dual 27" 4K Displays, Electric Sit-Stand Desk, USB-C 90W');
   const [deskFormStatus, setDeskFormStatus] = useState<'active' | 'maintenance'>('active');
   const [deskFormX, setDeskFormX] = useState(30);
   const [deskFormY, setDeskFormY] = useState(40);
@@ -445,8 +444,6 @@ export const AdminConsole: React.FC = () => {
       return;
     }
 
-    const eqList = deskFormEquipment.split(',').map(s => s.trim()).filter(Boolean);
-
     // Find designated user name if user selected
     let designatedUserName: string | undefined = undefined;
     if (deskFormAllocationType === 'designated' && deskFormDesignatedUserId) {
@@ -467,7 +464,6 @@ export const AdminConsole: React.FC = () => {
         designatedUserName: deskFormAllocationType === 'designated' ? designatedUserName : undefined,
         designatedDepartment: deskFormAllocationType === 'designated' && deskFormDesignatedDepartment ? deskFormDesignatedDepartment.trim() : undefined,
         requiresApproval: deskFormAllocationType === 'requires_approval' ? true : deskFormRequiresApproval,
-        equipment: eqList,
         status: deskFormStatus,
         position: { x: Number(deskFormX), y: Number(deskFormY) },
         notes: deskFormNotes.trim() || undefined
@@ -486,7 +482,6 @@ export const AdminConsole: React.FC = () => {
         designatedUserName: deskFormAllocationType === 'designated' ? designatedUserName : undefined,
         designatedDepartment: deskFormAllocationType === 'designated' && deskFormDesignatedDepartment ? deskFormDesignatedDepartment.trim() : undefined,
         requiresApproval: deskFormAllocationType === 'requires_approval' ? true : deskFormRequiresApproval,
-        equipment: eqList,
         status: deskFormStatus,
         position: { x: Number(deskFormX), y: Number(deskFormY) },
         notes: deskFormNotes.trim() || undefined
@@ -550,7 +545,6 @@ export const AdminConsole: React.FC = () => {
     setDeskFormDesignatedUserId(desk.designatedUserId || '');
     setDeskFormDesignatedDepartment(desk.designatedDepartment || '');
     setDeskFormRequiresApproval(Boolean(desk.requiresApproval || desk.allocationType === 'requires_approval'));
-    setDeskFormEquipment(desk.equipment.join(', '));
     setDeskFormStatus(desk.status);
     setDeskFormX(desk.position.x);
     setDeskFormY(desk.position.y);
@@ -569,7 +563,6 @@ export const AdminConsole: React.FC = () => {
     setDeskFormDesignatedUserId('');
     setDeskFormDesignatedDepartment('');
     setDeskFormRequiresApproval(false);
-    setDeskFormEquipment('Dual 27" 4K Displays, Electric Sit-Stand Desk, USB-C 90W');
     setDeskFormStatus('active');
     setDeskFormX(40);
     setDeskFormY(40);
@@ -1164,7 +1157,7 @@ export const AdminConsole: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-semibold text-slate-900">Desk Inventory &amp; Allocation Policies</h3>
-              <p className="text-xs text-slate-500">Configure designated permanent desks, unreserved hot desks, approval rules, and equipment</p>
+              <p className="text-xs text-slate-500">Configure designated permanent desks, unreserved hot desks, and approval rules</p>
             </div>
             <button
               onClick={handleOpenNewDesk}
@@ -1228,7 +1221,6 @@ export const AdminConsole: React.FC = () => {
                   <th className="py-2.5 px-3">Policy / Allocation</th>
                   <th className="py-2.5 px-3">Location / Floor</th>
                   <th className="py-2.5 px-3">Type</th>
-                  <th className="py-2.5 px-3">Equipment</th>
                   <th className="py-2.5 px-3">Status</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
@@ -1274,9 +1266,6 @@ export const AdminConsole: React.FC = () => {
                       </td>
                       <td className="py-2.5 px-3 capitalize">
                         {desk.deskType.replace('_', ' ')}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-500 max-w-xs truncate">
-                        {desk.equipment.join(', ')}
                       </td>
                       <td className="py-2.5 px-3">
                         {desk.status === 'active' ? (
@@ -1734,17 +1723,6 @@ export const AdminConsole: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Equipment (comma separated)</label>
-                <input
-                  type="text"
-                  placeholder="Dual 27in 4K Displays, Electric Sit-Stand Desk, USB-C 90W"
-                  value={deskFormEquipment}
-                  onChange={e => setDeskFormEquipment(e.target.value)}
-                  className="w-full text-xs px-3 py-2 border border-slate-300 rounded"
-                />
-              </div>
-
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Map X (%)</label>
@@ -1785,7 +1763,7 @@ export const AdminConsole: React.FC = () => {
                 <label className="block text-xs font-medium text-slate-700 mb-1">Notes / Instructions</label>
                 <input
                   type="text"
-                  placeholder="e.g. Monitor arm positioned for left-handed work"
+                  placeholder="e.g. Near north corner window, quiet focus zone"
                   value={deskFormNotes}
                   onChange={e => setDeskFormNotes(e.target.value)}
                   className="w-full text-xs px-3 py-2 border border-slate-300 rounded"

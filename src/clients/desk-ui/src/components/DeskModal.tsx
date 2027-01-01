@@ -410,23 +410,14 @@ export const DeskModal: React.FC<DeskModalProps> = ({ desk, onClose, onBookingSu
             </div>
           ) : null}
 
-          {/* Equipment & Specifications */}
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-slate-700">Workstation Specifications</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              {desk.equipment.map((item, idx) => (
-                <div key={idx} className="flex items-center gap-2 p-2 rounded-md bg-slate-50 border border-slate-200 text-slate-700">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span className="truncate">{item}</span>
-                </div>
-              ))}
-            </div>
-            {desk.notes && (
-              <p className="text-xs text-slate-500 italic pt-1">
-                Note: {desk.notes}
+          {desk.notes && (
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-slate-700">Desk Notes</div>
+              <p className="text-xs text-slate-500 italic">
+                {desk.notes}
               </p>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Nearby Colleagues */}
           {nearbyColleagues.length > 0 && (

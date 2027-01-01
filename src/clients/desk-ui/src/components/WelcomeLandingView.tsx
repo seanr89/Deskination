@@ -22,7 +22,7 @@ const CORE_FEATURES = [
     id: 'floorplans',
     title: 'Interactive Floorplans',
     description:
-      'Browse live floor layouts, filter by desk equipment, and reserve unreserved, designated, or approval-gated desks.',
+      'Browse live floor layouts, filter by desk type and availability, and reserve unreserved, designated, or approval-gated desks.',
     icon: Map,
     accentClass: 'bg-indigo-50 text-indigo-700 border-indigo-100',
   },

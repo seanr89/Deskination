@@ -11,7 +11,6 @@ function makeDesk(overrides: Partial<Desk> = {}): Desk {
     floorId: 'flr-ldn-4',
     zoneId: 'zn-ldn-focus',
     deskType: 'standing',
-    equipment: ['Monitor', 'USB-C'],
     status: 'active',
     position: { x: 20, y: 30 },
     rotation: 0,
@@ -40,7 +39,7 @@ describe('computeFloorLayoutDiff', () => {
 
     const diff = computeFloorLayoutDiff(
       desks,
-      desks.map(d => ({ ...d, position: { ...d.position }, equipment: [...d.equipment] })),
+      desks.map(d => ({ ...d, position: { ...d.position } })),
       elements,
       elements.map(el => ({ ...el }))
     );

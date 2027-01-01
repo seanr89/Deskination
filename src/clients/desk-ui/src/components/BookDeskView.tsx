@@ -134,15 +134,14 @@ export const BookDeskView: React.FC = () => {
         if (desk.allocationType !== 'requires_approval' && !desk.requiresApproval) return false;
       }
 
-      // Search query (code, name, designated user/dept, or equipment)
+      // Search query (code, name, or designated user/dept)
       if (debouncedSearchQuery.trim()) {
         const q = debouncedSearchQuery.toLowerCase();
         const matchesCode = desk.code.toLowerCase().includes(q);
         const matchesName = desk.name.toLowerCase().includes(q);
         const matchesDesigUser = desk.designatedUserName?.toLowerCase().includes(q) || false;
         const matchesDesigDept = desk.designatedDepartment?.toLowerCase().includes(q) || false;
-        const matchesEq = desk.equipment.some(e => e.toLowerCase().includes(q));
-        if (!matchesCode && !matchesName && !matchesDesigUser && !matchesDesigDept && !matchesEq) return false;
+        if (!matchesCode && !matchesName && !matchesDesigUser && !matchesDesigDept) return false;
       }
 
       // Only available filter
@@ -465,7 +464,7 @@ export const BookDeskView: React.FC = () => {
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search code (LDN-401), type, assigned name, or gear..."
+              placeholder="Search code (LDN-401), desk name, or assigned person..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="w-full text-xs pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900"
@@ -753,18 +752,8 @@ export const BookDeskView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Equipment list */}
-                    <div className="mt-4 space-y-1">
-                      {desk.equipment.slice(0, 3).map((eq, i) => (
-                        <div key={i} className="text-xs text-slate-600 flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0"></span>
-                          <span className="truncate">{eq}</span>
-                        </div>
-                      ))}
-                    </div>
-
                     {desk.notes && (
-                      <p className="mt-2 text-[11px] text-slate-500 italic line-clamp-1">
+                      <p className="mt-3 text-[11px] text-slate-500 italic line-clamp-2">
                         {desk.notes}
                       </p>
                     )}

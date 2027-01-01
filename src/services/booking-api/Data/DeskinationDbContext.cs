@@ -106,20 +106,7 @@ public sealed class DeskinationDbContext(DbContextOptions<DeskinationDbContext> 
             b.Property(bk => bk.Slot).HasConversion<string>();
             b.Property(bk => bk.Status).HasConversion<string>();
         });
-
-        if (Database.IsNpgsql())
-        {
-            var equipmentSearchMethod = typeof(DeskinationDbContext).GetMethod(
-                nameof(EquipmentSearchText),
-                [typeof(IReadOnlyList<string>)])!;
-
-            modelBuilder.HasDbFunction(equipmentSearchMethod)
-                .HasName("deskination_equipment_text");
-        }
     }
-
-    public static string EquipmentSearchText(IReadOnlyList<string> equipment) =>
-        string.Join('\n', equipment);
 }
 
 public static class BookingDomainRules

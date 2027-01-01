@@ -19,7 +19,7 @@
    - Policies: `AuthPolicies.EmployeeOrAdmin` (authenticated user), `AuthPolicies.AdminOnly` (`role=admin`/`owner`, `admin=true`, `owner=true`, `elena.rostova@acme-corp.internal`, or `BootstrapOwner:Email`), and `AuthPolicies.OwnerOnly` (`role=owner`, `owner=true`, or `BootstrapOwner:Email` defaulting to `srafferty89@gmail.com`).
    - `ResolveWorkspaceUserAsync` matches callers against `db.Users` by email or `usr-{uid}` and synthesizes a fallback `User` if not yet persisted.
 3. **Persistence, Migrations, Rules & Seeding (`Data/`)**:
-   - `DeskinationDbContext.cs` stores `Location.Floors` (`jsonb`), `Desk.Equipment`, and `Desk.Position` as camelCase JSON strings via EF Core `ValueConverter`/`ValueComparer`, and converts enums to strings.
+   - `DeskinationDbContext.cs` stores `Location.Floors` (`jsonb`) and `Desk.Position` as camelCase JSON strings via EF Core `ValueConverter`/`ValueComparer`, and converts enums to strings.
    - `DatabaseConfigurationExtensions.AddDeskinationDatabase` strictly registers PostgreSQL (`UseNpgsql` with the `booking-api` migrations assembly), throwing `InvalidOperationException` if `ConnectionStrings:DefaultConnection` is missing/blank or if `Database:Provider` specifies an unsupported provider.
    - `DeskinationDbContextFactory` provides design-time `IDesignTimeDbContextFactory<DeskinationDbContext>` support targeting PostgreSQL for `dotnet ef` CLI commands (`Data/Migrations/`).
    - `DatabaseMigrationExtensions.ApplyDatabaseMigrationsAsync` runs on startup before seeding: requires a relational provider, applies pending EF Core migrations when `Database:AutoMigrate` is enabled (baselining legacy `EnsureCreatedAsync` schemas to `InitialCreate`), and throws if a non-relational provider is used.

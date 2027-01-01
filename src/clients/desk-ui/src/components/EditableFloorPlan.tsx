@@ -222,7 +222,6 @@ export const EditableFloorPlan: React.FC<EditableFloorPlanProps> = ({
         floorId: floor.id,
         zoneId: floor.zones[0]?.id || 'zone-default',
         deskType: 'standing',
-        equipment: ['Single 27" Dell Monitor', 'Electric Sit-Stand', 'USB-C 90W'],
         status: 'active',
         position: { x, y },
         rotation: 0

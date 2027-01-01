@@ -98,7 +98,6 @@ public sealed record Desk(
     string? DesignatedUserName,
     string? DesignatedDepartment,
     bool? RequiresApproval,
-    IReadOnlyList<string> Equipment,
     DeskStatus Status,
     DeskPosition Position,
     int? Rotation = null,

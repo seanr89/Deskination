@@ -131,8 +131,7 @@ public static class DesksEndpoints
                         EF.Functions.ILike(d.Code, pattern) ||
                         EF.Functions.ILike(d.Name, pattern) ||
                         (d.DesignatedUserName != null && EF.Functions.ILike(d.DesignatedUserName, pattern)) ||
-                        (d.DesignatedDepartment != null && EF.Functions.ILike(d.DesignatedDepartment, pattern)) ||
-                        EF.Functions.ILike(DeskinationDbContext.EquipmentSearchText(d.Equipment), pattern));
+                        (d.DesignatedDepartment != null && EF.Functions.ILike(d.DesignatedDepartment, pattern)));
                 }
                 else
                 {
@@ -141,8 +140,7 @@ public static class DesksEndpoints
                         d.Code.ToLower().Contains(termLower) ||
                         d.Name.ToLower().Contains(termLower) ||
                         (d.DesignatedUserName != null && d.DesignatedUserName.ToLower().Contains(termLower)) ||
-                        (d.DesignatedDepartment != null && d.DesignatedDepartment.ToLower().Contains(termLower)) ||
-                        d.Equipment.Any(eq => eq.ToLower().Contains(termLower)));
+                        (d.DesignatedDepartment != null && d.DesignatedDepartment.ToLower().Contains(termLower)));
                 }
             }
 
@@ -356,7 +354,6 @@ public static class DesksEndpoints
                 DesignatedUserName: request.AllocationType == DeskAllocationType.Designated ? request.DesignatedUserName : null,
                 DesignatedDepartment: request.AllocationType == DeskAllocationType.Designated ? request.DesignatedDepartment : null,
                 RequiresApproval: request.AllocationType == DeskAllocationType.RequiresApproval ? true : request.RequiresApproval,
-                Equipment: request.Equipment ?? ["Single 27\" 4K Monitor", "USB-C Dock"],
                 Status: request.Status ?? DeskStatus.Active,
                 Position: position,
                 Rotation: request.Rotation,

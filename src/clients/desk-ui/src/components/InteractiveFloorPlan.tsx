@@ -229,13 +229,6 @@ const FloorPlanDeskLayer: React.FC<FloorPlanDeskLayerProps> = ({
             )}
           </div>
 
-          {/* Equipment preview */}
-          <div className="mt-2 text-[11px] text-slate-400 border-t border-slate-800 pt-1.5 flex flex-wrap gap-1">
-            {hoveredDesk.equipment.slice(0, 2).map((eq, i) => (
-              <span key={i} className="text-slate-300">· {eq}</span>
-            ))}
-          </div>
-
           {/* Live slot status */}
           <div className="mt-2 pt-1.5 border-t border-slate-800 flex items-center justify-between text-[11px]">
             <span className="text-slate-400">Selected ({selectedSlot.replace('_', ' ')}):</span>
@@ -386,7 +379,7 @@ export const InteractiveFloorPlan: React.FC<InteractiveFloorPlanProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Interactive spatial layout · Click any desk node to view equipment, allocation policies, or submit requests
+            Interactive spatial layout · Click any desk node to view details, allocation policies, or submit requests
           </p>
         </div>
 

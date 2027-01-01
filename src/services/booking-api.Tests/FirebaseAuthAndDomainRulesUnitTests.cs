@@ -67,7 +67,6 @@ public sealed class FirebaseAuthAndDomainRulesUnitTests
             DesignatedUserName: designatedUserName,
             DesignatedDepartment: designatedDepartment,
             RequiresApproval: requiresApproval,
-            Equipment: ["27\" Monitor"],
             Status: status,
             Position: new DeskPosition(50, 50)
         );

@@ -187,7 +187,6 @@ function makeDesk(overrides: Partial<Desk> = {}): Desk {
     zoneId: 'zn-1',
     deskType: 'standing',
     allocationType: 'unreserved',
-    equipment: ['Dual 27" 4K Displays'],
     status: 'active',
     position: { x: 25, y: 30 },
     ...overrides,

@@ -92,7 +92,6 @@ export interface Desk {
   designatedUserName?: string;
   designatedDepartment?: string; // If reserved for a specific team (e.g. Executive, Platform, Sales)
   requiresApproval?: boolean; // Requires office manager approval before confirmation
-  equipment: string[];
   status: 'active' | 'maintenance';
   position: DeskPosition;
   rotation?: number; // 0, 90, 180, 270 degrees

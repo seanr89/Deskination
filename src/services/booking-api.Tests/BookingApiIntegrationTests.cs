@@ -786,13 +786,13 @@ public sealed class BookingApiIntegrationTests
         var pendingMatch = Assert.Single(filteredBookings);
         Assert.Equal("bkg-pending-1", pendingMatch.Id);
 
-        // 2. GET /api/desks with allocationType=Unreserved (includes null allocationType) and Equipment search
-        var unreservedWithStudioDisplay = await client.GetFromJsonAsync<List<Desk>>(
-            "/api/desks?locationId=loc-london&floorId=flr-ldn-4&allocationType=Unreserved&status=Active&search=studio%20display",
+        // 2. GET /api/desks with allocationType=Unreserved (includes null allocationType) and Name search
+        var unreservedEpsilon = await client.GetFromJsonAsync<List<Desk>>(
+            "/api/desks?locationId=loc-london&floorId=flr-ldn-4&allocationType=Unreserved&status=Active&search=epsilon",
             JsonOptions);
-        Assert.NotNull(unreservedWithStudioDisplay);
-        var studioDesk = Assert.Single(unreservedWithStudioDisplay);
-        Assert.Equal("desk-ldn-405", studioDesk.Id);
+        Assert.NotNull(unreservedEpsilon);
+        var epsilonDesk = Assert.Single(unreservedEpsilon);
+        Assert.Equal("desk-ldn-405", epsilonDesk.Id);
 
         // 3. GET /api/desks with status=Maintenance
         var maintDesks = await client.GetFromJsonAsync<List<Desk>>(
@@ -1273,7 +1273,6 @@ public sealed class BookingApiIntegrationTests
                 DesignatedUserName: null,
                 DesignatedDepartment: null,
                 RequiresApproval: null,
-                Equipment: null,
                 Status: DeskStatus.Active,
                 Position: new DeskPosition(105, 50),
                 Rotation: 0),
@@ -1294,7 +1293,6 @@ public sealed class BookingApiIntegrationTests
                 DesignatedUserName: null,
                 DesignatedDepartment: null,
                 RequiresApproval: null,
-                Equipment: null,
                 Status: DeskStatus.Active,
                 Position: new DeskPosition(50, 50),
                 Rotation: 45),
@@ -1931,15 +1929,15 @@ public sealed class BookingApiIntegrationTests
         Assert.NotEmpty(byDesignatedDept);
         Assert.All(byDesignatedDept, d => Assert.Contains("Executive & Legal", d.DesignatedDepartment ?? string.Empty, StringComparison.OrdinalIgnoreCase));
 
-        // Equipment with quotes and pagination
-        var equipPageRes = await client.GetAsync("/api/desks?search=27%22&limit=1&offset=0");
-        Assert.Equal(HttpStatusCode.OK, equipPageRes.StatusCode);
-        var equipPage = await equipPageRes.Content.ReadFromJsonAsync<List<Desk>>(JsonOptions);
-        Assert.NotNull(equipPage);
-        Assert.Single(equipPage);
-        var equipTotal = int.Parse(equipPageRes.Headers.GetValues("X-Total-Count").Single());
-        Assert.True(equipTotal > 1);
-        Assert.Equal("true", equipPageRes.Headers.GetValues("X-Has-More").Single());
+        // Multi-word name search with pagination
+        var namePageRes = await client.GetAsync("/api/desks?search=Focus%20Pod&limit=1&offset=0");
+        Assert.Equal(HttpStatusCode.OK, namePageRes.StatusCode);
+        var namePage = await namePageRes.Content.ReadFromJsonAsync<List<Desk>>(JsonOptions);
+        Assert.NotNull(namePage);
+        Assert.Single(namePage);
+        var nameTotal = int.Parse(namePageRes.Headers.GetValues("X-Total-Count").Single());
+        Assert.True(nameTotal > 1);
+        Assert.Equal("true", namePageRes.Headers.GetValues("X-Has-More").Single());
 
         // Unmatched search returns empty list with zero total
         var unmatchedRes = await client.GetAsync("/api/desks?search=nonexistent-desk-xyz-999");
@@ -2157,7 +2155,6 @@ public sealed class BookingApiIntegrationTests
                 DesignatedUserName: null,
                 DesignatedDepartment: null,
                 RequiresApproval: false,
-                Equipment: ["Single Monitor"],
                 Status: DeskStatus.Active,
                 Position: new DeskPosition(10, 10)));
             db.Bookings.Add(new Booking(
@@ -2349,7 +2346,6 @@ public sealed class BookingApiIntegrationTests
                 DesignatedUserName: null,
                 DesignatedDepartment: null,
                 RequiresApproval: true,
-                Equipment: ["Monitor"],
                 Status: DeskStatus.Active,
                 Position: new DeskPosition(50, 50),
                 Id: flaggedDeskId),

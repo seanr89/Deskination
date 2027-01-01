@@ -35,7 +35,7 @@ Whenever persisting a new `Booking` inside `POST /api/bookings` (`BeginTransacti
   - Requires a relational provider (`Npgsql`, or `Sqlite` in tests); `ApplyDatabaseMigrationsAsync` applies pending EF Core migrations when `Database:AutoMigrate` is `true` (default) and baselines pre-migration `EnsureCreatedAsync` schemas to `InitialCreate`.
   - Design-time CLI tooling (`dotnet ef`) uses `DeskinationDbContextFactory` (`IDesignTimeDbContextFactory<DeskinationDbContext>`) and the local `.config/dotnet-tools.json` manifest (`dotnet-ef` `10.0.15`).
 - **Entity Mappings (`DeskinationDbContext.OnModelCreating`)**:
-  - Uses camelCase JSON `ValueConverter`/`ValueComparer` mappings for `Location.Floors`, `Desk.Equipment`, and `Desk.Position`, and stores enums as strings (`HasConversion<string>()`).
+  - Uses camelCase JSON `ValueConverter`/`ValueComparer` mappings for `Location.Floors` and `Desk.Position`, and stores enums as strings (`HasConversion<string>()`).
 - **Canonical Seeding (`DeskinationSeeder`)**:
   - `EnsureSeededAsync` populates empty `Users`, `Locations`, `Desks`, and `Bookings` tables from `InitialUsers`, `InitialLocations`, `InitialDesks`, and `InitialBookings` after migrations have run.
   - `ResetToDefaultsAsync` clears all four tables and re-seeds canonical records (invoked by `POST /api/workspace/reset`).
