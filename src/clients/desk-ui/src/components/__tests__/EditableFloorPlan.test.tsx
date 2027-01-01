@@ -95,7 +95,6 @@ function makeDesk(overrides: Partial<Desk> = {}): Desk {
     floorId: 'flr-ldn-4',
     zoneId: 'zn-ldn-focus',
     deskType: 'standing',
-    equipment: ['Monitor'],
     status: 'active',
     position: { x: 20, y: 30 },
     rotation: 0,

@@ -625,7 +625,6 @@ describe('apiClient', () => {
         zoneId: 'zn-north',
         deskType: 'standing',
         allocationType: 'unreserved',
-        equipment: ['Dual Monitor', 'USB-C Dock'],
         status: 'active',
         position: { x: 45, y: 55 },
         rotation: 90,
@@ -652,7 +651,6 @@ describe('apiClient', () => {
         zoneId: 'zn-north',
         deskType: 'ultrawide',
         allocationType: 'unreserved',
-        equipment: ['Ultrawide Monitor'],
         status: 'active',
         position: { x: 25, y: 35 },
       };

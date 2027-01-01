@@ -38,8 +38,7 @@ export const OfficeDirectory: React.FC = () => {
     return desks.filter(
       d =>
         d.code.toLowerCase().includes(q) ||
-        d.name.toLowerCase().includes(q) ||
-        d.equipment.some(e => e.toLowerCase().includes(q))
+        d.name.toLowerCase().includes(q)
     );
   }, [desks, debouncedSearch]);
 
@@ -165,13 +164,11 @@ export const OfficeDirectory: React.FC = () => {
                 </div>
                 <h4 className="text-sm font-semibold text-slate-900">{desk.name}</h4>
                 <p className="text-xs text-slate-500">{loc?.name.split('(')[0]}</p>
-                <div className="space-y-1 pt-1">
-                  {desk.equipment.slice(0, 3).map((e, idx) => (
-                    <div key={idx} className="text-xs text-slate-600 truncate">
-                      · {e}
-                    </div>
-                  ))}
-                </div>
+                {desk.notes && (
+                  <p className="text-xs text-slate-500 italic line-clamp-2 pt-1">
+                    {desk.notes}
+                  </p>
+                )}
               </div>
             );
           })}

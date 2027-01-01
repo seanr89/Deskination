@@ -57,7 +57,6 @@ const sampleDesk: Desk = {
   floorId: 'flr-4',
   zoneId: 'zn-1',
   deskType: 'standing',
-  equipment: ['Dual 4K Displays'],
   status: 'active',
   position: { x: 20, y: 20 },
 };

@@ -93,7 +93,7 @@ public static class DeskinationSeeder
             Timezone: "Europe/London",
             AdvanceBookingDaysLimit: 30,
             OpeningHours: "07:30 - 20:00 (Mon - Fri)",
-            Description: "Flagship office featuring agile working neighbourhoods, silent focus pods, and dual-monitor engineering benches overlooking St Paul's Cathedral.",
+            Description: "Flagship office featuring agile working neighbourhoods, silent focus pods, and collaborative engineering benches overlooking St Paul's Cathedral.",
             Floors:
             [
                 new(
@@ -122,7 +122,7 @@ public static class DeskinationSeeder
                             FloorId: "flr-ldn-4",
                             Name: "South Terrace: Cathedral View",
                             Code: "ZONE-C",
-                            Description: "Natural light desks with panoramic floor-to-ceiling glass and dual 4K setups."
+                            Description: "Natural light desks with panoramic floor-to-ceiling glass overlooking St Paul's Cathedral."
                         )
                     ],
                     Elements:
@@ -219,7 +219,7 @@ public static class DeskinationSeeder
                             FloorId: "flr-bfs-2",
                             Name: "West Wing: Quiet Engineering Lab",
                             Code: "ZONE-BFS-B",
-                            Description: "Dual monitor workstations with ultra-wide curved screens."
+                            Description: "Quiet workstations for focused engineering and deep work."
                         )
                     ],
                     Elements:
@@ -247,7 +247,7 @@ public static class DeskinationSeeder
             Timezone: "Asia/Dubai",
             AdvanceBookingDaysLimit: 30,
             OpeningHours: "08:00 - 20:00 (Sun - Thu)",
-            Description: "Modern regional studio in DIFC with ergonomic sit-stand setups and acoustic focus nooks.",
+            Description: "Modern regional studio in DIFC with open workstations and acoustic focus nooks.",
             Floors:
             [
                 new(
@@ -262,7 +262,7 @@ public static class DeskinationSeeder
                             FloorId: "flr-dxb-1",
                             Name: "Atrium View Studio",
                             Code: "ZONE-DXB-A",
-                            Description: "Bright atrium-facing studio with oak standing workstations."
+                            Description: "Bright atrium-facing studio with spacious oak workstations."
                         )
                     ],
                     Elements: []
@@ -287,7 +287,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Single 32\" 4K Dell UltraSharp", "Acoustic Sound Barrier", "Electric Sit-Stand", "USB-C 90W PD"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(14, 22),
             Rotation: null,
@@ -306,11 +305,10 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Dual 27\" Dell IPS Displays", "Electric Sit-Stand Desk", "Logitech 4K Brio Webcam", "Herman Miller Embody"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(26, 22),
             Rotation: null,
-            Notes: "Height-adjustable standing desk with preset memory buttons."
+            Notes: "Quiet focus pod in the north pavilion."
         ),
         new(
             Id: "desk-ldn-403",
@@ -325,11 +323,10 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Dual 27\" 4K BenQ Monitors", "CalDigit TS4 Thunderbolt Dock", "Mechanical Keyboard (Cherry Red)", "Ergonomic Mouse"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(38, 22),
             Rotation: null,
-            Notes: "Calibrated displays ideal for frontend design and code review."
+            Notes: "Quiet workspace ideal for design and code review."
         ),
         new(
             Id: "desk-ldn-404",
@@ -344,7 +341,6 @@ public static class DeskinationSeeder
             DesignatedUserName: "Sarah Chen",
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["38\" Curved UltraWide LG Monitor", "Thunderbolt 4 Cable", "Wireless Charging Pad", "Ergonomic Footrest"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(50, 22),
             Rotation: null,
@@ -363,11 +359,10 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Single 27\" Apple Studio Display", "Electric Sit-Stand", "USB-C Dock", "Acoustic Desk Screen"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(62, 22),
             Rotation: null,
-            Notes: "Compact silent workstation with 5K Studio Display."
+            Notes: "Compact silent focus workstation."
         ),
         new(
             Id: "desk-ldn-406",
@@ -382,7 +377,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Single 27\" Dell Monitor", "USB-C Dongle", "Ergonomic Task Chair"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(74, 22),
             Rotation: null,
@@ -403,7 +397,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Dual 24\" Dell Displays", "USB-C Universal Hub", "Whiteboard Adjacent"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(16, 52),
             Rotation: null,
@@ -422,7 +415,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Dual 24\" Dell Displays", "Universal Dock", "Jabra Speakerphone"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(28, 52),
             Rotation: null,
@@ -441,11 +433,10 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["34\" Curved WQHD Display", "Electric Sit-Stand", "USB-C 100W PD"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(44, 52),
             Rotation: null,
-            Notes: "Collaborative desk with height adjustment."
+            Notes: "Collaborative desk in the central hub."
         ),
         new(
             Id: "desk-ldn-413",
@@ -460,11 +451,10 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["34\" Curved WQHD Display", "Electric Sit-Stand", "USB-C 100W PD"],
             Status: DeskStatus.Maintenance,
             Position: new DeskPosition(56, 52),
             Rotation: null,
-            Notes: "Monitor arm clamp adjustment in progress by facilities."
+            Notes: "Temporarily unavailable during facilities maintenance."
         ),
         new(
             Id: "desk-ldn-414",
@@ -479,11 +469,10 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Dual 27\" 4K Dell Monitors", "Thunderbolt Hub", "4K Webcam"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(72, 52),
             Rotation: null,
-            Notes: "Equipped for hybrid video pairing."
+            Notes: "Well suited for hybrid team pairing."
         ),
 
         // London Floor 4 - Zone C (Cathedral View / Terrace)
@@ -500,7 +489,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: true,
-            Equipment: ["Dual 27\" 4K LG Displays", "Motorized Desk", "Cathedral Direct View", "Herman Miller Aeron"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(16, 80),
             Rotation: null,
@@ -519,7 +507,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Dual 27\" 4K LG Displays", "Motorized Desk", "Cathedral Direct View", "Herman Miller Aeron"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(30, 80),
             Rotation: null,
@@ -538,11 +525,10 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: true,
-            Equipment: ["40\" Curved 5K2K Display", "Electric Sit-Stand", "Anker 12-in-1 Dock"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(50, 80),
             Rotation: null,
-            Notes: "Ultra-wide 5K2K display lab workstation. Manager approval required."
+            Notes: "South terrace lab workstation. Manager approval required."
         ),
         new(
             Id: "desk-ldn-423",
@@ -557,7 +543,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Dual 27\" Dell Displays", "Height Adjustable", "Natural Oak Finish"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(68, 80),
             Rotation: null,
@@ -576,7 +561,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: "Executive & Legal Leadership",
             RequiresApproval: null,
-            Equipment: ["Apple Studio Display 5K", "Standing Desk", "Acoustic Planters Adjacent"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(84, 80),
             Rotation: null,
@@ -597,7 +581,6 @@ public static class DeskinationSeeder
             DesignatedUserName: "David Kim",
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Dual 27\" Dell 4K", "Electric Sit-Stand", "USB-C Dock", "Ergonomic Task Chair"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(20, 30),
             Rotation: null,
@@ -616,11 +599,10 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["38\" Dell Curved IPS", "Thunderbolt Dock", "Wireless Qi Charger"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(40, 30),
             Rotation: null,
-            Notes: "High-power workstation with single cable docking."
+            Notes: "Harbour-facing workstation in the west wing."
         ),
         new(
             Id: "desk-bfs-203",
@@ -635,7 +617,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Single 27\" Dell Monitor", "Logitech HD Cam", "Acoustic Privacy Panels"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(65, 65),
             Rotation: null,
@@ -654,7 +635,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Dual 24\" Displays", "Multiport Dock", "Comfort Armrest Chair"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(80, 65),
             Rotation: null,
@@ -675,7 +655,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Dual 27\" 4K LG Displays", "Solid Oak Electric Standing", "USB-C Dock", "Felt Acoustic Screen"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(25, 40),
             Rotation: null,
@@ -694,7 +673,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["34\" Curved Samsung Odyssey", "USB-C Hub", "Ergonomic Stool"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(50, 40),
             Rotation: null,
@@ -713,7 +691,6 @@ public static class DeskinationSeeder
             DesignatedUserName: null,
             DesignatedDepartment: null,
             RequiresApproval: null,
-            Equipment: ["Single 32\" 4K Display", "Acoustic Sound Baffle", "Keypad Lighting"],
             Status: DeskStatus.Active,
             Position: new DeskPosition(75, 40),
             Rotation: null,

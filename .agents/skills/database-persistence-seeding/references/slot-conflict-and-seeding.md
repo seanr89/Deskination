@@ -30,7 +30,7 @@ public static bool IsActiveBooking(BookingStatus status) =>
 
 - `User`: primary key `Id`, unique index on `Email`, `Role` stored as string.
 - `Location`: primary key `Id`, `Floors` (`IReadOnlyList<Floor>`, including nested `Zones` and `Elements`) serialized via `floorsConverter` / `floorsComparer`.
-- `Desk`: primary key `Id`, composite index on `(LocationId, FloorId)`, `DeskType`/`AllocationType`/`Status` stored as strings, `Equipment` (`IReadOnlyList<string>`) via `equipmentConverter`, and `Position` (`DeskPosition`) via `positionConverter`.
+- `Desk`: primary key `Id`, composite index on `(LocationId, FloorId)`, `DeskType`/`AllocationType`/`Status` stored as strings, and `Position` (`DeskPosition`) via `positionConverter`.
 - `Booking`: primary key `Id`, composite indexes on `(DeskId, Date)` and `(UserId, Date)`, `Slot`/`Status` stored as strings.
 
 Database startup (`Program.cs`) uses:

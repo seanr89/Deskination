@@ -15,16 +15,6 @@ export interface FloorLayoutDiff {
   hasChanges: boolean;
 }
 
-function areStringArraysEqual(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
-  const left = a ?? [];
-  const right = b ?? [];
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i++) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
-}
-
 function hasDeskMetadataChanged(original: Desk, current: Desk): boolean {
   return (
     original.code !== current.code ||
@@ -38,7 +28,6 @@ function hasDeskMetadataChanged(original: Desk, current: Desk): boolean {
     (original.designatedUserName ?? undefined) !== (current.designatedUserName ?? undefined) ||
     (original.designatedDepartment ?? undefined) !== (current.designatedDepartment ?? undefined) ||
     Boolean(original.requiresApproval) !== Boolean(current.requiresApproval) ||
-    !areStringArraysEqual(original.equipment, current.equipment) ||
     original.status !== current.status ||
     (original.notes ?? undefined) !== (current.notes ?? undefined)
   );

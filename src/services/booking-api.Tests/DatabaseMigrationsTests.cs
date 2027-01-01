@@ -78,6 +78,9 @@ public sealed class DatabaseMigrationsTests
         Assert.Contains("INCLUDE (\"Status\", \"DeskId\", \"Slot\")", script);
         Assert.Contains("INCLUDE (\"Status\", \"DeskId\", \"DeskCode\", \"DeskName\", \"Slot\")", script);
         Assert.Contains("IX_Users_Role", script);
+        Assert.Contains("DROP INDEX IF EXISTS \"IX_Desks_Equipment_Trgm\"", script);
+        Assert.Contains("DROP FUNCTION IF EXISTS deskination_equipment_text(text[])", script);
+        Assert.Contains("DROP COLUMN \"Equipment\"", script);
         Assert.Contains("IX_Desks_DesignatedUserId", script);
         Assert.Contains("IX_Desks_LocationId_Status", script);
         Assert.Contains("IX_Bookings_DeskId_Date_Active", script);
@@ -175,12 +178,10 @@ public sealed class DatabaseMigrationsTests
                 EF.Functions.ILike(d.Code, pattern) ||
                 EF.Functions.ILike(d.Name, pattern) ||
                 (d.DesignatedUserName != null && EF.Functions.ILike(d.DesignatedUserName, pattern)) ||
-                (d.DesignatedDepartment != null && EF.Functions.ILike(d.DesignatedDepartment, pattern)) ||
-                EF.Functions.ILike(DeskinationDbContext.EquipmentSearchText(d.Equipment), pattern))
+                (d.DesignatedDepartment != null && EF.Functions.ILike(d.DesignatedDepartment, pattern)))
             .ToQueryString();
 
         Assert.Contains("ILIKE", desksSql, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("deskination_equipment_text(d.\"Equipment\") ILIKE", desksSql, StringComparison.OrdinalIgnoreCase);
 
         var usersDeptSql = db.Users.AsNoTracking()
             .Where(u => u.Department.ToLower() == deptLower)
@@ -244,7 +245,6 @@ public sealed class DatabaseMigrationsTests
             Assert.Equal(DeskType.QuietBooth, focusPod.DeskType);
             Assert.Equal(DeskStatus.Active, focusPod.Status);
             Assert.Equal(new DeskPosition(14, 22), focusPod.Position);
-            Assert.NotEmpty(focusPod.Equipment);
         }
 
         // Re-running migration + seeding must be idempotent

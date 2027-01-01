@@ -317,7 +317,7 @@ public sealed class QueryPerformanceOptimizationTests(SqlCaptureWebApplicationFa
             db.Desks.Add(new Desk(
                 deskId, $"CB-{suffix}", "Comb Desk", "loc-london", "flr-ldn-4", "zn-ldn-focus",
                 DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
-                ["Monitor"], DeskStatus.Active, new DeskPosition(20, 20)));
+                DeskStatus.Active, new DeskPosition(20, 20)));
             db.Bookings.Add(new Booking(
                 pendingBookingId, deskId, $"CB-{suffix}", "Comb Desk", "loc-london", "London", "flr-ldn-4", "Floor 4",
                 userId, "Comb User", userEmail, "Eng", approveDate, SlotType.Morning, BookingStatus.PendingApproval,
@@ -381,7 +381,7 @@ public sealed class QueryPerformanceOptimizationTests(SqlCaptureWebApplicationFa
             db.Desks.Add(new Desk(
                 deskId, $"UP-{suffix}", "Update Desk", "loc-london", "flr-ldn-4", "zn-ldn-focus",
                 DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
-                ["Monitor"], DeskStatus.Active, new DeskPosition(30, 30)));
+                DeskStatus.Active, new DeskPosition(30, 30)));
             var now = DateTimeOffset.UtcNow.ToString("O");
             db.Bookings.AddRange(
                 new Booking(confirmedId, deskId, $"UP-{suffix}", "Update Desk", "loc-london", "London", "flr-ldn-4", "Floor 4", userId, "Update User", userEmail, "Eng", date, SlotType.Morning, BookingStatus.Confirmed, now),
@@ -538,10 +538,10 @@ public sealed class QueryPerformanceOptimizationTests(SqlCaptureWebApplicationFa
             db.Desks.AddRange(
                 new Desk(unreservedDesk, $"UN-{suffix}", "Unreserved Desk", locId, unreservedFloor, "zn-1",
                     DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
-                    ["Monitor"], DeskStatus.Active, new DeskPosition(10, 10)),
+                    DeskStatus.Active, new DeskPosition(10, 10)),
                 new Desk(designatedDesk, $"DS-{suffix}", "Designated Desk", locId, designatedFloor, "zn-2",
                     DeskType.Standard, DeskAllocationType.Designated, "usr-other-person", "Other Person", null, false,
-                    ["Monitor"], DeskStatus.Active, new DeskPosition(20, 20)));
+                    DeskStatus.Active, new DeskPosition(20, 20)));
             db.Bookings.Add(new Booking(
                 $"bkg-av-{suffix}", unreservedDesk, $"UN-{suffix}", "Unreserved Desk", locId, "Avail HQ", unreservedFloor, "Unreserved Floor",
                 "usr-marcus", "Marcus", "marcus@acme-corp.internal", "Eng", date, SlotType.Morning, BookingStatus.Confirmed,
@@ -602,13 +602,13 @@ public sealed class QueryPerformanceOptimizationTests(SqlCaptureWebApplicationFa
             db.Desks.AddRange(
                 new Desk(desk1, $"OC1-{suffix}", "Occ Desk 1", locId, flrId, "zn-1",
                     DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
-                    ["Monitor"], DeskStatus.Active, new DeskPosition(10, 10)),
+                    DeskStatus.Active, new DeskPosition(10, 10)),
                 new Desk(desk2, $"OC2-{suffix}", "Occ Desk 2", locId, flrId, "zn-1",
                     DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
-                    ["Monitor"], DeskStatus.Active, new DeskPosition(20, 10)),
+                    DeskStatus.Active, new DeskPosition(20, 10)),
                 new Desk(deskMaint, $"OCM-{suffix}", "Occ Maint Desk", locId, flrId, "zn-1",
                     DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
-                    ["Monitor"], DeskStatus.Maintenance, new DeskPosition(30, 10)));
+                    DeskStatus.Maintenance, new DeskPosition(30, 10)));
 
             var now = DateTimeOffset.UtcNow.ToString("O");
             db.Bookings.AddRange(
@@ -767,10 +767,10 @@ public sealed class QueryPerformanceOptimizationTests(SqlCaptureWebApplicationFa
             db.Desks.AddRange(
                 new Desk(desk1, $"AN1-{suffix}", "Ana Desk 1", locId, flrId, "zn-1",
                     DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
-                    ["Monitor"], DeskStatus.Active, new DeskPosition(10, 10)),
+                    DeskStatus.Active, new DeskPosition(10, 10)),
                 new Desk(desk2, $"AN2-{suffix}", "Ana Desk 2", locId, flrId, "zn-1",
                     DeskType.Standard, DeskAllocationType.Unreserved, null, null, null, false,
-                    ["Monitor"], DeskStatus.Active, new DeskPosition(20, 10)));
+                    DeskStatus.Active, new DeskPosition(20, 10)));
             db.Bookings.AddRange(userBookings);
             await db.SaveChangesAsync();
         }

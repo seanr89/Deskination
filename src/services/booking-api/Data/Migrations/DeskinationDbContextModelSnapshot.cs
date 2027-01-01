@@ -165,10 +165,6 @@ namespace BookingApi.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.PrimitiveCollection<string[]>("Equipment")
-                        .IsRequired()
-                        .HasColumnType("text[]");
-
                     b.Property<string>("FloorId")
                         .IsRequired()
                         .HasColumnType("text");

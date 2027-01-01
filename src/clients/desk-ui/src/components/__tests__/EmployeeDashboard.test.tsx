@@ -57,7 +57,6 @@ const favoriteDesk: Desk = {
   zoneId: 'zn-1',
   deskType: 'standing',
   allocationType: 'unreserved',
-  equipment: ['Dual 4K Monitor'],
   status: 'active',
   position: { x: 25, y: 30 },
 };
